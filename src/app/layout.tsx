@@ -1,14 +1,12 @@
 import type { Metadata } from "next";
-import { GeistSans } from "geist/font/sans"; // Corrected import for Geist Sans
+import { GeistSans } from "geist/font/sans";
 import "./globals.css";
-import { Toaster } from "@/components/ui/toaster"; // Added Toaster for notifications
-
-// GeistSans is an object, not a function to be called.
-// Access its properties like .variable directly.
+import { Toaster } from "@/components/ui/toaster";
+import { ClientOnly } from "@/components/shared/client-only"; // Import ClientOnly
 
 export const metadata: Metadata = {
-  title: "LibraDesk - Empowering Smart Libraries", // Updated title
-  description: "A Modern Library Management System", // Updated description
+  title: "LibraDesk - Empowering Smart Libraries",
+  description: "A Modern Library Management System",
 };
 
 export default function RootLayout({
@@ -17,11 +15,14 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning> {/* Added suppressHydrationWarning to html tag */}
+    <html lang="en" suppressHydrationWarning>
       {/* Use GeistSans.variable directly from the import */}
-      <body className={`${GeistSans.variable} font-sans antialiased`} suppressHydrationWarning> {/* Added suppressHydrationWarning to body tag */}
-        {children}
-        <Toaster /> {/* Added Toaster */}
+      <body className={`${GeistSans.variable} font-sans antialiased`} suppressHydrationWarning>
+        {/* Wrap children in ClientOnly to defer rendering until client-side mount */}
+        <ClientOnly>
+          {children}
+        </ClientOnly>
+        <Toaster /> {/* Toaster remains outside ClientOnly as it handles its own client-side logic */}
       </body>
     </html>
   );
