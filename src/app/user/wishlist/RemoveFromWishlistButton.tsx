@@ -8,6 +8,7 @@ import { Loader2, Trash2 } from 'lucide-react';
 import { useRouter } from 'next/navigation'; // Import useRouter for refresh
 
 // --- Server Action to Remove from Wishlist ---
+// Updated to match 'wishlist' schema
 async function removeFromWishlistAction(wishlistItemId: number): Promise<{ success: boolean; message: string }> {
   'use server';
 
@@ -20,13 +21,14 @@ async function removeFromWishlistAction(wishlistItemId: number): Promise<{ succe
   try {
     // Optional: Verify the item belongs to the logged-in user before deleting
     // const userId = getUserIdFromSession(); // Replace with actual auth logic
-    // const itemCheck = await query("SELECT UserID FROM Wishlist WHERE WishlistItemID = ?", [wishlistItemId]);
+    // const itemCheck = await query("SELECT UserID FROM wishlist WHERE WishlistID = ?", [wishlistItemId]);
     // if (itemCheck.length === 0 || itemCheck[0].UserID !== userId) {
     //    return { success: false, message: "Item not found or permission denied." };
     // }
 
+    // --- Match schema: Use `wishlist` table and `WishlistID` ---
     const result = await query<{ affectedRows: number }>(
-      'DELETE FROM Wishlist WHERE WishlistItemID = ?',
+      'DELETE FROM wishlist WHERE WishlistID = ?', // Correct table and PK name
       [wishlistItemId]
     );
 

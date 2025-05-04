@@ -5,29 +5,32 @@ import type { Feedback } from '@/types'; // Import Feedback type
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { Star, MessageSquareQuote, User, Calendar } from "lucide-react";
-import { format } from 'date-fns';
+import { Star, MessageSquareQuote, User, Calendar, Book } from "lucide-react"; // Added Book
+import { format, isValid } from 'date-fns'; // Added isValid
 import Link from 'next/link'; // Optional: Link to user or book
 
 // --- Server Action to Fetch All Feedback ---
-// Join with Users and potentially Books
-async function getAllFeedback(): Promise<(Feedback & { Username?: string; BookTitle?: string })[]> {
+// Updated joins and fields for schema
+async function getAllFeedback(): Promise<(Feedback & { UserName?: string; BookTitle?: string })[]> {
+  // --- Match schema: Join `feedback`, `user`, `book`. Select correct fields. ---
   const sql = `
     SELECT
-      f.FeedbackID, f.UserID, f.BookID, f.Rating, f.Comment, f.FeedbackDate,
-      u.Username,
+      f.FeedbackID, f.UserID, f.BookID, f.Rating, f.Comments, f.Date,
+      u.Name as UserName, -- Use Name from user table
       b.Title as BookTitle
-    FROM Feedback f
-    JOIN Users u ON f.UserID = u.UserID
-    LEFT JOIN Books b ON f.BookID = b.BookID -- Left join in case feedback is not about a specific book
-    ORDER BY f.FeedbackDate DESC
+    FROM feedback f
+    LEFT JOIN user u ON f.UserID = u.UserId -- Join user table (LEFT JOIN if UserID can be null)
+    LEFT JOIN book b ON f.BookID = b.BookID -- Left join in case feedback is not about a specific book
+    ORDER BY f.Date DESC
   `;
 
   try {
-    const feedbackItems = await query<(Feedback & { Username?: string; BookTitle?: string })[]>(sql);
+    // Update result type based on SELECTed fields
+    const feedbackItems = await query<(Omit<Feedback, 'Date'> & { Date: string | Date, UserName?: string; BookTitle?: string })[]>(sql);
     return feedbackItems.map(item => ({
       ...item,
-      FeedbackDate: new Date(item.FeedbackDate),
+      // Ensure Date is a valid Date object
+      Date: isValid(new Date(item.Date)) ? new Date(item.Date) : new Date(), // Default if invalid
     }));
   } catch (error) {
     console.error(`Failed to fetch feedback:`, error);
@@ -38,7 +41,7 @@ async function getAllFeedback(): Promise<(Feedback & { Username?: string; BookTi
 // Helper to display stars
 function RatingStars({ rating }: { rating: number | null | undefined }) {
   if (rating === null || rating === undefined || rating < 1 || rating > 5) {
-    return <span className="text-muted-foreground">No rating</span>;
+    return <span className="text-muted-foreground italic">No rating</span>;
   }
   const fullStars = Math.floor(rating);
   const emptyStars = 5 - fullStars;
@@ -78,7 +81,7 @@ export default async function AdminFeedbackPage() {
               <TableRow>
                 <TableHead className="w-[150px]">Date</TableHead>
                 <TableHead className="w-[150px]">User</TableHead>
-                {/* <TableHead className="w-[200px]">Book (Optional)</TableHead> */}
+                <TableHead className="w-[200px]">Book (Optional)</TableHead> {/* Keep Book column */}
                 <TableHead className="w-[150px]">Rating</TableHead>
                 <TableHead>Comment</TableHead>
                  {/* Optional: Actions Column */}
@@ -88,24 +91,34 @@ export default async function AdminFeedbackPage() {
             <TableBody>
               {feedbackList.length > 0 ? (
                 feedbackList.map((item) => (
-                  <TableRow key={item.FeedbackID}>
+                  <TableRow key={item.FeedbackID}> {/* Use FeedbackID */}
                     <TableCell>
                         <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                            <Calendar className="h-3 w-3"/> {format(item.FeedbackDate, 'PPp')}
+                            <Calendar className="h-3 w-3"/> {isValid(item.Date) ? format(item.Date, 'PPp') : 'Invalid Date'} {/* Use Date */}
                         </div>
                     </TableCell>
                     <TableCell>
                          <div className="flex items-center gap-1 font-medium">
-                            <User className="h-3 w-3"/> {item.Username || 'Unknown User'}
+                            <User className="h-3 w-3"/> {item.UserName || 'Unknown User'} {/* Use UserName */}
                          </div>
-                         {/* Optional Link to user profile */}
-                         {/* <Link href={`/admin/users/edit/${item.UserID}`} className="text-xs text-blue-600 hover:underline">View User</Link> */}
+                         {/* Optional Link to user profile - Adjust href if needed */}
+                         {/* {item.UserID && <Link href={`/admin/users/edit/${item.UserID}`} className="text-xs text-blue-600 hover:underline">View User</Link>} */}
                     </TableCell>
-                     {/* <TableCell>{item.BookTitle ? item.BookTitle : <span className="text-muted-foreground italic">General</span>}</TableCell> */}
+                     {/* Display Book Title if available */}
+                     <TableCell>
+                        {item.BookTitle ? (
+                            <div className="flex items-center gap-1 text-xs">
+                                <Book className="h-3 w-3 text-muted-foreground"/> {item.BookTitle}
+                            </div>
+                         ) : (
+                            <span className="text-muted-foreground italic">General Feedback</span>
+                        )}
+                      </TableCell>
                     <TableCell>
                        <RatingStars rating={item.Rating} />
                     </TableCell>
-                    <TableCell className="whitespace-pre-wrap break-words">{item.Comment}</TableCell>
+                    {/* Use Comments */}
+                    <TableCell className="whitespace-pre-wrap break-words">{item.Comments || <span className="text-muted-foreground italic">No comment</span>}</TableCell>
                     {/* Optional Actions Cell */}
                     {/* <TableCell className="text-right">
                         <Button variant="ghost" size="sm">...</Button>
@@ -114,7 +127,8 @@ export default async function AdminFeedbackPage() {
                 ))
               ) : (
                 <TableRow>
-                  <TableCell colSpan={4} className="text-center text-muted-foreground py-8">
+                  {/* Update colspan */}
+                  <TableCell colSpan={5} className="text-center text-muted-foreground py-8">
                     No feedback submitted yet.
                   </TableCell>
                 </TableRow>

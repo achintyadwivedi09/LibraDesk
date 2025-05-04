@@ -7,32 +7,36 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { BookUp, CalendarCheck2, History } from "lucide-react";
-import { format, differenceInDays, isPast } from 'date-fns'; // For date formatting and comparison
+import { format, differenceInDays, isPast, isValid } from 'date-fns'; // Added isValid
 import ReturnBookButton from './ReturnBookButton'; // Client component for the button
+import Link from 'next/link'; // Added Link
+
 
 // --- Server Action to Fetch User's Loans ---
+// Updated to match 'loan' and 'book' schema
 async function getUserLoans(userId: number): Promise<(Loan & { BookTitle?: string })[]> {
   // IMPORTANT: Replace with actual userId from session/auth
    if (isNaN(userId) || userId <= 0) return [];
 
+  // --- Match schema: Join `loan` and `book`, select correct columns ---
   const sql = `
     SELECT
-      l.LoanID, l.BookID, l.UserID, l.LoanDate, l.DueDate, l.ReturnDate, l.Status,
+      l.LoanID, l.BookID, l.UserID, l.IssueDate, l.DueDate, l.ReturnDate, l.FineAmount,
       b.Title as BookTitle
-    FROM Loans l
-    JOIN Books b ON l.BookID = b.BookID
+    FROM loan l
+    JOIN book b ON l.BookID = b.BookID
     WHERE l.UserID = ?
-    ORDER BY l.Status ASC, l.DueDate ASC
-  `; // Order by status (borrowed first), then due date
+    ORDER BY l.ReturnDate ASC, l.DueDate ASC
+  `; // Order by returned status (nulls first), then due date
 
   try {
     const loans = await query<(Loan & { BookTitle?: string })[]>(sql, [userId]);
-    // Ensure dates are Date objects
+    // Ensure dates are Date objects and are valid
     return loans.map(loan => ({
       ...loan,
-      LoanDate: new Date(loan.LoanDate),
-      DueDate: new Date(loan.DueDate),
-      ReturnDate: loan.ReturnDate ? new Date(loan.ReturnDate) : null,
+      IssueDate: isValid(new Date(loan.IssueDate)) ? new Date(loan.IssueDate) : new Date(), // Default to now if invalid
+      DueDate: isValid(new Date(loan.DueDate)) ? new Date(loan.DueDate) : new Date(), // Default to now if invalid
+      ReturnDate: loan.ReturnDate && isValid(new Date(loan.ReturnDate)) ? new Date(loan.ReturnDate) : null,
     }));
   } catch (error) {
     console.error(`Failed to fetch loans for user ${userId}:`, error);
@@ -47,35 +51,46 @@ export default async function UserLoansPage() {
   const loggedInUserId = 1; // << --- !!! REPLACE WITH ACTUAL USER ID !!!
 
    if (!loggedInUserId) {
-        // Redirect or show login message if user ID isn't available
-        // For simplicity, we'll proceed, but real app needs auth check
         console.error("User ID not found. Cannot display loans.");
         // return <p>Please log in to view your loans.</p>;
     }
 
 
   const loans = await getUserLoans(loggedInUserId);
-  const currentLoans = loans.filter(loan => loan.Status === 'borrowed' || loan.Status === 'overdue');
-  const loanHistory = loans.filter(loan => loan.Status === 'returned');
 
+  // Separate loans based on ReturnDate
+  const currentLoans = loans.filter(loan => !loan.ReturnDate);
+  const loanHistory = loans.filter(loan => loan.ReturnDate);
+
+  // Function to determine status badge based on dates
   const getStatusBadge = (loan: Loan & { BookTitle?: string }) => {
     const today = new Date();
     today.setHours(0,0,0,0); // Compare dates only
 
-    if (loan.Status === 'returned') {
-      return <Badge variant="secondary">Returned</Badge>;
+    if (loan.ReturnDate) { // If returned
+        return <Badge variant="secondary">Returned {format(loan.ReturnDate, 'PP')}</Badge>;
     }
-    if (isPast(loan.DueDate) && !loan.ReturnDate) {
-         // Update status in DB if not already 'overdue' (might do this via a nightly job too)
-         // For now, just display based on date comparison
+
+    // If not returned, check if overdue
+    if (isPast(loan.DueDate)) {
          const daysOverdue = differenceInDays(today, loan.DueDate);
          return <Badge variant="destructive">Overdue ({daysOverdue} {daysOverdue === 1 ? 'day' : 'days'})</Badge>;
     }
+
+    // If not returned and not overdue, show days left
      const daysLeft = differenceInDays(loan.DueDate, today);
      let variant: "default" | "secondary" | "destructive" | "outline" = "default";
-     if (daysLeft <= 3) variant = "destructive"; // Highlight books due soon
+     if (daysLeft <= 3 && daysLeft >= 0) variant = "destructive"; // Highlight books due soon (use destructive for warning)
+     else if (daysLeft < 0) variant = "destructive"; // Should be caught by isPast, but safety check
+     else variant = "outline"; // Use outline for books not due soon
 
-    return <Badge variant={variant}>Due in {daysLeft} {daysLeft === 1 ? 'day' : 'days'}</Badge>;
+
+     if (daysLeft >= 0) {
+         return <Badge variant={variant}>Due in {daysLeft} {daysLeft === 1 ? 'day' : 'days'}</Badge>;
+     } else {
+         // This case ideally shouldn't be reached due to the isPast check above
+         return <Badge variant="destructive">Overdue</Badge>;
+     }
   };
 
 
@@ -96,7 +111,7 @@ export default async function UserLoansPage() {
             <TableHeader>
               <TableRow>
                 <TableHead>Book Title</TableHead>
-                <TableHead>Borrowed On</TableHead>
+                <TableHead>Borrowed On</TableHead> {/* Changed from Issued On */}
                 <TableHead>Due Date</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead className="text-right">Action</TableHead>
@@ -107,11 +122,13 @@ export default async function UserLoansPage() {
                 currentLoans.map((loan) => (
                   <TableRow key={loan.LoanID}>
                     <TableCell className="font-medium">{loan.BookTitle || 'Unknown Book'}</TableCell>
-                    <TableCell>{format(loan.LoanDate, 'PPP')}</TableCell>
-                    <TableCell>{format(loan.DueDate, 'PPP')}</TableCell>
+                    {/* Use IssueDate from schema */}
+                    <TableCell>{isValid(loan.IssueDate) ? format(loan.IssueDate, 'PPP') : 'Invalid Date'}</TableCell>
+                    <TableCell>{isValid(loan.DueDate) ? format(loan.DueDate, 'PPP') : 'Invalid Date'}</TableCell>
                     <TableCell>{getStatusBadge(loan)}</TableCell>
                     <TableCell className="text-right">
-                      {(loan.Status === 'borrowed' || loan.Status === 'overdue') && (
+                       {/* Show return button only if not returned */}
+                      {!loan.ReturnDate && (
                         <ReturnBookButton loanId={loan.LoanID} bookId={loan.BookID} />
                       )}
                     </TableCell>
@@ -142,8 +159,9 @@ export default async function UserLoansPage() {
             <TableHeader>
               <TableRow>
                 <TableHead>Book Title</TableHead>
-                <TableHead>Borrowed On</TableHead>
+                <TableHead>Borrowed On</TableHead> {/* Changed from Issued On */}
                 <TableHead>Returned On</TableHead>
+                <TableHead>Fine Paid</TableHead> {/* Added Fine Amount */}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -151,13 +169,16 @@ export default async function UserLoansPage() {
                 loanHistory.map((loan) => (
                   <TableRow key={loan.LoanID}>
                     <TableCell className="font-medium">{loan.BookTitle || 'Unknown Book'}</TableCell>
-                    <TableCell>{format(loan.LoanDate, 'PPP')}</TableCell>
-                    <TableCell>{loan.ReturnDate ? format(loan.ReturnDate, 'PPP') : 'N/A'}</TableCell>
+                    <TableCell>{isValid(loan.IssueDate) ? format(loan.IssueDate, 'PPP') : 'Invalid Date'}</TableCell>
+                    {/* Display ReturnDate if valid */}
+                    <TableCell>{loan.ReturnDate && isValid(loan.ReturnDate) ? format(loan.ReturnDate, 'PPP') : 'N/A'}</TableCell>
+                    {/* Display FineAmount */}
+                    <TableCell>{loan.FineAmount !== null && loan.FineAmount !== undefined ? `$${loan.FineAmount.toFixed(2)}` : 'N/A'}</TableCell>
                   </TableRow>
                 ))
               ) : (
                 <TableRow>
-                  <TableCell colSpan={3} className="text-center text-muted-foreground py-8">
+                  <TableCell colSpan={4} className="text-center text-muted-foreground py-8"> {/* Updated colspan */}
                     No loan history found.
                   </TableCell>
                 </TableRow>

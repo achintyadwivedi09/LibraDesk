@@ -1,10 +1,11 @@
 'use server'; // Fetch data on the server
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { BookHeart, BookUp, History, Settings, AlertTriangle, Search, Star } from "lucide-react"; // Added Search, Star
+import { BookHeart, BookUp, History, Settings, AlertTriangle, Search, Star, Bookmark, MessageSquareQuote } from "lucide-react"; // Added Bookmark, MessageSquareQuote
 import UserLayout from '@/app/user/layout'; // Import the layout
 import { query } from '@/lib/db'; // Import query function
 import Link from "next/link";
+import { isPast, differenceInDays } from 'date-fns';
 
 // Data fetching function for user-specific summary
 async function getUserDashboardSummary(userId: number) {
@@ -12,35 +13,54 @@ async function getUserDashboardSummary(userId: number) {
        return { currentLoans: 0, activeReservations: 0, loanHistoryCount: 0, overdueItems: 0, wishlistCount: 0 };
    }
   try {
-    const [currentLoansResult, activeReservationsResult, loanHistoryResult, overdueLoansResult, wishlistCountResult] = await Promise.all([
-      query<{ count: number }[]>('SELECT COUNT(*) as count FROM Loans WHERE UserID = ? AND (Status = "borrowed" OR Status = "overdue")', [userId]),
-      query<{ count: number }[]>('SELECT COUNT(*) as count FROM Reservations WHERE UserID = ? AND (Status = "active" OR Status = "fulfilled")', [userId]), // Include 'fulfilled'
-      query<{ count: number }[]>('SELECT COUNT(*) as count FROM Loans WHERE UserID = ? AND Status = "returned"', [userId]),
-      query<{ count: number }[]>('SELECT COUNT(*) as count FROM Loans WHERE UserID = ? AND (Status = "overdue" OR (Status != "returned" AND DueDate < CURDATE()))', [userId]),
-       query<{ count: number }[]>('SELECT COUNT(*) as count FROM Wishlist WHERE UserID = ?', [userId]),
-    ]);
+    // --- Match schema: Use `loan` table, `IssueDate`, `ReturnDate`, `DueDate`. Infer status. ---
+    const loans = await query<{ LoanID: number, ReturnDate: Date | null, DueDate: Date }[]>('SELECT LoanID, ReturnDate, DueDate FROM loan WHERE UserID = ?', [userId]);
 
-    const currentLoans = currentLoansResult?.[0]?.count ?? 0;
+    let currentLoansCount = 0;
+    let overdueItemsCount = 0;
+    loans.forEach(loan => {
+        if (!loan.ReturnDate) { // Not returned
+            currentLoansCount++;
+            if (isPast(loan.DueDate)) { // Overdue
+                overdueItemsCount++;
+            }
+        }
+    });
+
+    // --- Match schema: Use `reservation` table, Status 'Pending'. ---
+    const activeReservationsResult = await query<{ count: number }[]>('SELECT COUNT(*) as count FROM reservation WHERE UserID = ? AND Status = "Pending"', [userId]);
+
+    // --- Match schema: Use `loan` table, count returned loans. ---
+    const loanHistoryResult = await query<{ count: number }[]>('SELECT COUNT(DISTINCT LoanID) as count FROM loan WHERE UserID = ? AND ReturnDate IS NOT NULL', [userId]);
+
+    // --- Match schema: Use `wishlist` table. ---
+    const wishlistCountResult = await query<{ count: number }[]>('SELECT COUNT(*) as count FROM wishlist WHERE UserID = ?', [userId]);
+
+
     const activeReservations = activeReservationsResult?.[0]?.count ?? 0;
     const loanHistoryCount = loanHistoryResult?.[0]?.count ?? 0;
-    const overdueItems = overdueLoansResult?.[0]?.count ?? 0;
     const wishlistCount = wishlistCountResult?.[0]?.count ?? 0;
 
     return {
-      currentLoans,
-      activeReservations, // Renamed from reservations
-      loanHistoryCount, // Renamed from loanHistory
-      overdueItems,
-      wishlistCount, // Added wishlist count
+      currentLoans: currentLoansCount,
+      activeReservations,
+      loanHistoryCount,
+      overdueItems: overdueItemsCount,
+      wishlistCount,
     };
-  } catch (error) {
-    console.error(`Failed to fetch dashboard summary for user ${userId}:`, error);
+  } catch (error: any) { // Add type annotation for error
+    // Log the specific error
+    console.error(`Failed to fetch dashboard summary for user ${userId}:`, error.message);
+     if (error.code) console.error(`Error Code: ${error.code}`);
+     if (error.sqlMessage) console.error(`SQL Message: ${error.sqlMessage}`);
+     // Do not return detailed error messages to the client for security
     return {
       currentLoans: 0,
       activeReservations: 0,
       loanHistoryCount: 0,
       overdueItems: 0,
       wishlistCount: 0,
+      error: "Failed to load dashboard data." // Generic error message
     };
   }
 }
@@ -51,13 +71,23 @@ export default async function UserDashboardPage() {
   const loggedInUserId = 1; // << --- !!! REPLACE WITH ACTUAL USER ID !!!
 
   if (!loggedInUserId) {
-      // Handle not logged in state - redirect or show message
        console.error("User ID not found for dashboard.");
-       // return <UserLayout><p className="p-8 text-center">Please log in to view your dashboard.</p></UserLayout>;
+        // return <UserLayout><p className="p-8 text-center">Please log in to view your dashboard.</p></UserLayout>;
    }
 
 
   const userData = await getUserDashboardSummary(loggedInUserId);
+
+    // Handle potential error from data fetching
+   if (userData.error) {
+       return (
+           <UserLayout>
+                <div className="p-8 text-center text-destructive">
+                    <AlertTriangle className="inline-block mr-2" /> {userData.error}
+                </div>
+           </UserLayout>
+       );
+   }
 
   return (
     <UserLayout> {/* Wrap content in the layout */}
@@ -159,6 +189,3 @@ export default async function UserDashboardPage() {
     </UserLayout>
   );
 }
-
-// Import missing icons
-import { Bookmark, MessageSquareQuote } from "lucide-react";

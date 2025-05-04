@@ -6,30 +6,31 @@ import AdminLayout from '@/app/admin/layout'; // Import the layout
 import { query } from '@/lib/db'; // Import query function
 import Link from "next/link";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"; // Import Alert components
-import type { Loan, Book as BookType } from '@/types'; // Import types
+import type { Loan, Book as BookType, User } from '@/types'; // Import types
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { format, differenceInDays } from 'date-fns';
+import { format, differenceInDays, isPast } from 'date-fns'; // Added isPast
 
 interface DashboardSummary {
-  totalBooks: number;
-  availableBooks: number; // Added
-  activeUsers: number;
-  totalAuthors: number; // Added
-  currentLoans: number;
-  overdueItems: number;
-  totalFeedback: number;
-  error?: string; // Add an optional error field
+  totalBooks: number;       // Total unique book titles
+  availableBooks: number;   // Total physical copies currently available
+  activeUsers: number;      // Total registered users (non-admin)
+  totalAuthors: number;     // Total authors
+  currentLoans: number;     // Loans not yet returned
+  overdueItems: number;     // Loans not returned AND past due date
+  totalFeedback: number;    // Total feedback entries
+  error?: string;           // Optional error field
 }
 
+// Adjusted interface to match schema (Username -> Name)
 interface OverdueLoanDetails extends Loan {
   BookTitle: string;
-  Username: string;
+  UserName: string; // Matches User.Name
   DaysOverdue: number;
 }
 
 
-// Data fetching function
+// Data fetching function - Updated for Schema
 async function getDashboardSummary(): Promise<{ summary: DashboardSummary; overdueLoans: OverdueLoanDetails[] }> {
   let summary: DashboardSummary = {
     totalBooks: 0,
@@ -40,64 +41,83 @@ async function getDashboardSummary(): Promise<{ summary: DashboardSummary; overd
     overdueItems: 0,
     totalFeedback: 0,
   };
-  let overdueLoans: OverdueLoanDetails[] = [];
+  let overdueLoansDetailed: OverdueLoanDetails[] = [];
 
   try {
     // Check DB connection before running parallel queries
     await query('SELECT 1');
 
+    // Use correct table names from schema
     const [
-      totalBooksResult,
-      availableBooksResult,
-      activeUsersResult,
-      totalAuthorsResult,
-      currentLoansResult,
-      overdueLoansResult,
-      feedbackCountResult
+      totalBookTitlesResult, // Count distinct book titles
+      totalBookCopiesResult, // Sum of TotalCopies from 'book' table
+      usersResult,           // Count users from 'user' table
+      totalAuthorsResult,    // Count authors from 'author' table
+      allLoansResult,        // Fetch all loans to calculate current/overdue
+      feedbackCountResult    // Count feedback from 'feedback' table
     ] = await Promise.all([
-      query<{ count: number }[]>('SELECT COUNT(*) as count FROM Books'),
-      query<{ sum: number | null }[]>('SELECT SUM(AvailableCopies) as sum FROM Books'), // Sum of available copies
-      query<{ count: number }[]>('SELECT COUNT(*) as count FROM Users WHERE Role = "user"'), // Example: Count all non-admin users
-      query<{ count: number }[]>('SELECT COUNT(*) as count FROM Authors'), // Count authors
-      query<{ count: number }[]>('SELECT COUNT(*) as count FROM Loans WHERE Status = "borrowed" OR Status = "overdue"'),
-      // Fetch details for overdue loans
-      query<(Loan & { BookTitle: string; Username: string })[]>(`
-        SELECT l.*, b.Title as BookTitle, u.Username
-        FROM Loans l
-        JOIN Books b ON l.BookID = b.BookID
-        JOIN Users u ON l.UserID = u.UserID
-        WHERE l.Status = 'overdue' OR (l.Status != 'returned' AND l.DueDate < CURDATE())
+      query<{ count: number }[]>('SELECT COUNT(*) as count FROM book'),
+      query<{ sum: number | null }[]>('SELECT SUM(TotalCopies) as sum FROM book'),
+      // Assuming 'user' table has roles or needs filtering - schema shows only user details, no explicit role.
+      // If all entries in 'user' table are considered active users:
+      query<{ count: number }[]>('SELECT COUNT(*) as count FROM user'),
+      query<{ count: number }[]>('SELECT COUNT(*) as count FROM author'),
+      // Fetch necessary loan details to calculate current/overdue and get details for overdue list
+      query<(Loan & { BookTitle: string; UserName: string })[]>(`
+        SELECT l.*, b.Title as BookTitle, u.Name as UserName
+        FROM loan l
+        JOIN book b ON l.BookID = b.BookID
+        JOIN user u ON l.UserID = u.UserId
         ORDER BY l.DueDate ASC
-      `),
-      query<{ count: number }[]>('SELECT COUNT(*) as count FROM Feedback'),
+      `), // Fetch all loans first
+      query<{ count: number }[]>('SELECT COUNT(*) as count FROM feedback'),
     ]);
 
-    // Safely access counts, defaulting to 0
-    summary.totalBooks = totalBooksResult?.[0]?.count ?? 0;
-    summary.availableBooks = availableBooksResult?.[0]?.sum ?? 0; // Sum can be null if no books
-    summary.activeUsers = activeUsersResult?.[0]?.count ?? 0;
+    // --- Calculate Summary Stats ---
+    summary.totalBooks = totalBookTitlesResult?.[0]?.count ?? 0;
+    summary.activeUsers = usersResult?.[0]?.count ?? 0;
     summary.totalAuthors = totalAuthorsResult?.[0]?.count ?? 0;
-    summary.currentLoans = currentLoansResult?.[0]?.count ?? 0;
-    summary.overdueItems = overdueLoansResult?.length ?? 0; // Count from the detailed list
     summary.totalFeedback = feedbackCountResult?.[0]?.count ?? 0;
 
-     // Process overdue loans details
+    // Calculate current loans, overdue items, and available books from allLoansResult
+    let currentLoansCount = 0;
+    let overdueItemsCount = 0;
+    let borrowedCopiesCount = 0;
     const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    overdueLoans = overdueLoansResult.map(loan => ({
-      ...loan,
-      DueDate: new Date(loan.DueDate), // Ensure DueDate is a Date object
-      LoanDate: new Date(loan.LoanDate), // Ensure LoanDate is a Date object
-      ReturnDate: loan.ReturnDate ? new Date(loan.ReturnDate) : null,
-      DaysOverdue: differenceInDays(today, new Date(loan.DueDate)) // Calculate days overdue
-    }));
+    today.setHours(0, 0, 0, 0); // For date comparison
+
+    allLoansResult.forEach(loan => {
+       loan.DueDate = new Date(loan.DueDate); // Ensure DueDate is Date object
+
+      if (!loan.ReturnDate) { // Loan is currently out
+        currentLoansCount++;
+        borrowedCopiesCount++;
+        if (isPast(loan.DueDate)) { // Check if overdue
+          overdueItemsCount++;
+          // Add to detailed list for display
+           overdueLoansDetailed.push({
+              ...loan,
+              IssueDate: new Date(loan.IssueDate), // Ensure IssueDate is Date object
+              ReturnDate: loan.ReturnDate ? new Date(loan.ReturnDate) : null,
+              DaysOverdue: differenceInDays(today, loan.DueDate) // Calculate days overdue
+           });
+        }
+      }
+    });
+
+    summary.currentLoans = currentLoansCount;
+    summary.overdueItems = overdueItemsCount;
+
+    // Calculate available physical book copies
+    const totalPhysicalCopies = totalBookCopiesResult?.[0]?.sum ?? 0;
+    summary.availableBooks = totalPhysicalCopies - borrowedCopiesCount;
+    if (summary.availableBooks < 0) summary.availableBooks = 0; // Cannot be negative
 
 
-    return { summary, overdueLoans };
+    return { summary, overdueLoans: overdueLoansDetailed };
 
   } catch (error: any) {
     console.error("Failed to fetch dashboard summary:", error);
-    // Return default values and the error message
     summary.error = error.message || "An unknown error occurred while fetching dashboard data.";
     return { summary, overdueLoans: [] };
   }
@@ -116,11 +136,14 @@ export default async function AdminDashboardPage() {
             {summaryData.error && (
                  <Alert variant="destructive">
                     <DatabaseZap className="h-4 w-4" />
-                    <AlertTitle>Database Connection Error</AlertTitle>
+                    <AlertTitle>Data Fetching Error</AlertTitle> {/* More general title */}
                     <AlertDescription>
-                        Could not load dashboard data. Please ensure the database server is running and accessible.
+                        Could not load all dashboard data. Some values might be zero or missing.
                         <br />
-                        <span className="text-xs font-mono mt-1 block">Details: {summaryData.error}</span>
+                        {/* Only show detailed error in development or specific admin roles */}
+                        {process.env.NODE_ENV === 'development' && (
+                             <span className="text-xs font-mono mt-1 block">Details: {summaryData.error}</span>
+                        )}
                     </AlertDescription>
                 </Alert>
             )}
@@ -147,7 +170,7 @@ export default async function AdminDashboardPage() {
                         </CardHeader>
                         <CardContent>
                             <div className="text-2xl font-bold">{summaryData.availableBooks.toLocaleString()}</div>
-                            <p className="text-xs text-muted-foreground">Total copies currently available</p>
+                            <p className="text-xs text-muted-foreground">Copies currently available across all titles</p>
                         </CardContent>
                     </Card>
                 </Link>
@@ -187,7 +210,8 @@ export default async function AdminDashboardPage() {
                     </CardContent>
                 </Card>
                  {/* Link Overdue card if/when Loans management page exists */}
-                <Card> {/* Consider linking this */}
+                 {/* TODO: Add link to /admin/loans or similar */}
+                <Card className={summaryData.overdueItems > 0 ? "border-destructive" : ""}>
                     <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                         <CardTitle className="text-sm font-medium">Overdue Items</CardTitle>
                         <AlertTriangle className={`h-4 w-4 ${summaryData.overdueItems > 0 ? 'text-destructive' : 'text-muted-foreground'}`} />
@@ -216,8 +240,11 @@ export default async function AdminDashboardPage() {
                           <Activity className="h-4 w-4 text-muted-foreground" />
                      </CardHeader>
                      <CardContent>
-                         <div className="text-lg font-bold">Healthy</div>
-                         <p className="text-xs text-muted-foreground">Charts & more coming soon</p>
+                         {/* Basic check */}
+                         <div className={`text-lg font-bold ${summaryData.error ? 'text-destructive' : 'text-green-600'}`}>
+                             {summaryData.error ? 'Error' : 'Healthy'}
+                          </div>
+                         <p className="text-xs text-muted-foreground">Basic status check</p>
                      </CardContent>
                  </Card>
             </div>
@@ -239,21 +266,25 @@ export default async function AdminDashboardPage() {
                                     <TableHead>User</TableHead>
                                     <TableHead>Due Date</TableHead>
                                     <TableHead>Days Overdue</TableHead>
-                                    {/* <TableHead>Penalty</TableHead> */}
+                                    <TableHead>Fine Amount</TableHead> {/* Display existing fine */}
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
                                 {overdueLoans.map((loan) => (
                                     <TableRow key={loan.LoanID}>
                                         <TableCell className="font-medium">{loan.BookTitle}</TableCell>
-                                        <TableCell>{loan.Username}</TableCell>
+                                        <TableCell>{loan.UserName}</TableCell> {/* Changed from Username */}
                                         <TableCell>{format(loan.DueDate, 'PPP')}</TableCell>
                                         <TableCell>
                                              <Badge variant="destructive">{loan.DaysOverdue} {loan.DaysOverdue === 1 ? 'day' : 'days'}</Badge>
                                         </TableCell>
-                                         {/* <TableCell>
-                                            {calculatePenalty(loan.DaysOverdue)}
-                                         </TableCell> */}
+                                         <TableCell>
+                                            {/* Display FineAmount from loan record */}
+                                            {loan.FineAmount !== null && loan.FineAmount !== undefined
+                                                ? `$${loan.FineAmount.toFixed(2)}`
+                                                : <span className="text-muted-foreground">N/A</span>}
+                                             {/* Optionally add button to calculate/update fine based on DaysOverdue */}
+                                         </TableCell>
                                     </TableRow>
                                 ))}
                             </TableBody>
@@ -261,35 +292,27 @@ export default async function AdminDashboardPage() {
                     </CardContent>
                 </Card>
              )}
+             {summaryData.overdueItems === 0 && !summaryData.error && (
+                 <Card className="mt-6 bg-green-50 border-green-200">
+                     <CardContent className="pt-6">
+                         <p className="text-center text-green-700 font-medium">No books are currently overdue.</p>
+                     </CardContent>
+                 </Card>
+             )}
 
             {/* Placeholder for more dashboard components like charts or recent activity */}
              <div className="grid gap-4 md:grid-cols-2 mt-6">
-                 {/* <Card>
-                     <CardHeader>
-                         <CardTitle className="flex items-center gap-2"><Activity className="h-5 w-5"/>Recent Activity</CardTitle>
-                     </CardHeader>
-                     <CardContent>
-                         <p className="text-muted-foreground">Recent activity feed coming soon...</p>
-                     </CardContent>
-                 </Card>
-                  <Card>
-                     <CardHeader>
-                         <CardTitle>System Charts</CardTitle>
-                     </CardHeader>
-                     <CardContent>
-                         <p className="text-muted-foreground">Charts and graphs coming soon...</p>
-                     </CardContent>
-                 </Card> */}
+                 {/* Charts/Activity can be added here later */}
             </div>
         </div>
     </AdminLayout>
   );
 }
 
-// Example function to calculate penalty (adjust logic as needed)
-function calculatePenalty(daysOverdue: number): string {
-    if (daysOverdue <= 0) return "N/A";
-    const penaltyRate = 0.50; // Example: $0.50 per day
-    const penalty = (daysOverdue * penaltyRate).toFixed(2);
-    return `$${penalty}`;
-}
+// Example function to calculate penalty (adjust logic as needed) - Not used directly in table display now
+// function calculatePenalty(daysOverdue: number): string {
+//     if (daysOverdue <= 0) return "N/A";
+//     const penaltyRate = 0.50; // Example: $0.50 per day
+//     const penalty = (daysOverdue * penaltyRate).toFixed(2);
+//     return `$${penalty}`;
+// }

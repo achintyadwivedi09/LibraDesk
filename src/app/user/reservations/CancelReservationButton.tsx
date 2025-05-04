@@ -6,8 +6,10 @@ import { useToast } from '@/hooks/use-toast';
 import { query } from '@/lib/db'; // Import query function
 import { Loader2, Ban } from 'lucide-react';
 import { useRouter } from 'next/navigation'; // Import useRouter for refresh
+import type { Reservation } from '@/types'; // Import Reservation type
 
 // --- Server Action to Cancel a Reservation ---
+// Updated to match 'reservation' schema
 async function cancelReservationAction(reservationId: number): Promise<{ success: boolean; message: string }> {
   'use server';
 
@@ -18,24 +20,35 @@ async function cancelReservationAction(reservationId: number): Promise<{ success
   console.log(`Attempting to cancel reservation ID: ${reservationId}`);
 
   try {
-    // Check if the reservation exists and is 'active' (can't cancel fulfilled/already cancelled)
+    // Check if the reservation exists and is 'Pending' (schema status)
+    // --- Match schema: Use `reservation` table, check `Status` ---
     const reservationCheck = await query<{ Status: Reservation['Status'] }[]>(
-      'SELECT Status FROM Reservations WHERE ReservationID = ?',
+      'SELECT Status FROM reservation WHERE ReservationID = ?',
       [reservationId]
     );
 
     if (reservationCheck.length === 0) {
       return { success: false, message: "Reservation not found." };
     }
-     if (reservationCheck[0].Status !== 'active') {
+    // --- Match schema: Only 'Pending' can be cancelled ---
+     if (reservationCheck[0].Status !== 'Pending') {
         return { success: false, message: `Cannot cancel reservation with status: ${reservationCheck[0].Status}.` };
      }
 
-    // Update the reservation status to 'cancelled'
+    // Option 1: Update status to a 'Cancelled' state (if added to schema)
+    /*
     const result = await query<{ affectedRows: number }>(
-      'UPDATE Reservations SET Status = ? WHERE ReservationID = ? AND Status = ?',
-      ['cancelled', reservationId, 'active'] // Ensure it's still active when updating
+      'UPDATE reservation SET Status = ? WHERE ReservationID = ? AND Status = ?',
+      ['Cancelled', reservationId, 'Pending'] // Assumes 'Cancelled' status exists
     );
+    */
+
+    // Option 2: Delete the reservation record if no 'Cancelled' status exists
+     const result = await query<{ affectedRows: number }>(
+       'DELETE FROM reservation WHERE ReservationID = ? AND Status = ?',
+       [reservationId, 'Pending']
+     );
+
 
     if (result.affectedRows > 0) {
       console.log(`Reservation ${reservationId} cancelled successfully.`);
@@ -43,9 +56,9 @@ async function cancelReservationAction(reservationId: number): Promise<{ success
       // revalidatePath('/user/reservations');
       return { success: true, message: "Reservation cancelled successfully." };
     } else {
-      // This might happen if the status changed between the SELECT and UPDATE (race condition)
+      // This might happen if the status changed between the SELECT and UPDATE/DELETE
       console.warn(`Failed to cancel reservation ${reservationId}. Status might have changed.`);
-      return { success: false, message: "Failed to cancel reservation. It might have already been fulfilled or cancelled." };
+      return { success: false, message: "Failed to cancel reservation. It might have already been completed or cancelled." };
     }
   } catch (error) {
     console.error(`Error cancelling reservation ${reservationId}:`, error);
@@ -80,7 +93,6 @@ export default function CancelReservationButton({ reservationId }: CancelReserva
       });
       // Refresh the current page to show updated reservation status
        router.refresh(); // Use Next.js App Router's refresh feature
-      // Or use window.location.reload(); for a full page reload if needed
     } else {
       toast({
         title: "Cancellation Failed",
@@ -107,6 +119,3 @@ export default function CancelReservationButton({ reservationId }: CancelReserva
     </Button>
   );
 }
-
-// Need Reservation type if using it directly in component state/props (not needed here)
-// import type { Reservation } from '@/types';

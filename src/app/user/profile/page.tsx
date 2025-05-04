@@ -6,8 +6,9 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea"; // For Address
 import { useToast } from "@/hooks/use-toast";
-import { UserCog, Loader2, Trash2, ShieldAlert } from 'lucide-react';
+import { UserCog, Loader2, Trash2, ShieldAlert, Mail, Phone, MapPin, CalendarDays } from 'lucide-react'; // Added icons
 import { Skeleton } from '@/components/ui/skeleton';
 import type { User } from '@/types'; // Import User type
 import { query } from '@/lib/db'; // Import query
@@ -22,23 +23,25 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"; // Import AlertDialog
+import { format, isValid } from 'date-fns'; // Added format, isValid
 
-// Server Action to get current user data (replace with actual auth logic)
+// Server Action to get current user data - Updated for 'user' schema
 async function getCurrentUser(userId: number): Promise<User | null> {
     'use server';
      if (isNaN(userId) || userId <= 0) return null;
 
-    // In a real app, get userId from session/token
     console.log(`Fetching profile for User ID: ${userId}`);
      try {
-        const sql = `SELECT UserID, Username, Email, FirstName, LastName, Role, CreatedAt, UpdatedAt FROM Users WHERE UserID = ?`;
-        const users = await query<User[]>(sql, [userId]);
+        // --- Match schema: Use `user` table and columns ---
+        const sql = `SELECT UserId, Name, Email, Phone, Address, MembershipType, JoinDate FROM user WHERE UserId = ?`;
+        // Update result type mapping
+        const users = await query<(Omit<User, 'JoinDate'> & { JoinDate: string | Date })[]>(sql, [userId]);
         if (users.length > 0) {
              const user = users[0];
              return {
                 ...user,
-                CreatedAt: new Date(user.CreatedAt),
-                UpdatedAt: new Date(user.UpdatedAt),
+                 // Ensure JoinDate is a valid Date object
+                 JoinDate: isValid(new Date(user.JoinDate)) ? new Date(user.JoinDate) : new Date(0), // Use epoch if invalid
             };
         }
         return null;
@@ -48,48 +51,44 @@ async function getCurrentUser(userId: number): Promise<User | null> {
     }
 }
 
-// Server Action to update user profile
+// Server Action to update user profile - Updated for 'user' schema
 async function updateUserProfile(userId: number, formData: FormData): Promise<{ success: boolean; message: string }> {
     'use server';
      if (isNaN(userId) || userId <= 0) return { success: false, message: "Invalid user ID." };
 
-    const firstName = formData.get('firstName') as string | null;
-    const lastName = formData.get('lastName') as string | null;
-    const email = formData.get('email') as string;
-    // Password change should be handled separately for security
-    // const currentPassword = formData.get('currentPassword') as string;
-    // const newPassword = formData.get('newPassword') as string;
+    // --- Match schema: Get fields from form ---
+    const name = formData.get('name') as string; // Name is required
+    const email = formData.get('email') as string; // Email is required
+    const phone = formData.get('phone') as string | null;
+    const address = formData.get('address') as string | null;
+    // Password change should be handled separately
 
-    if (!email) {
-        return { success: false, message: "Email is required." };
-    }
-     // Basic email validation (more robust validation recommended)
+    if (!name) return { success: false, message: "Name is required." };
+    if (!email) return { success: false, message: "Email is required." };
     if (!/\S+@\S+\.\S+/.test(email)) {
         return { success: false, message: "Please enter a valid email address." };
     }
 
     try {
          // Check if email is changing and if the new one is already taken
-         const currentUser = await query<{ Email: string }[]>("SELECT Email FROM Users WHERE UserID = ?", [userId]);
+         const currentUser = await query<{ Email: string }[]>("SELECT Email FROM user WHERE UserId = ?", [userId]);
          if (currentUser.length === 0) return { success: false, message: "User not found." };
 
          if (currentUser[0].Email !== email) {
-             const existingEmail = await query<{ UserID: number }[]>("SELECT UserID FROM Users WHERE Email = ? AND UserID != ?", [email, userId]);
+             const existingEmail = await query<{ UserId: number }[]>("SELECT UserId FROM user WHERE Email = ? AND UserId != ?", [email, userId]);
              if (existingEmail.length > 0) {
                  return { success: false, message: "This email address is already in use by another account." };
              }
          }
 
-        // TODO: Implement password change logic securely if needed
-        // - Verify currentPassword against stored hash
-        // - Hash newPassword before storing
-
-        const sql = `UPDATE Users SET FirstName = ?, LastName = ?, Email = ? WHERE UserID = ?`;
-        const params = [firstName || null, lastName || null, email, userId];
+        // --- Match schema: Update `user` table, only editable fields ---
+        // MembershipType and JoinDate are typically not user-editable here.
+        const sql = `UPDATE user SET Name = ?, Email = ?, Phone = ?, Address = ? WHERE UserId = ?`;
+        const params = [name, email, phone || null, address || null, userId];
         const result = await query<{ affectedRows: number }>(sql, params);
 
         if (result.affectedRows > 0) {
-            // revalidatePath('/user/profile'); // Revalidate if needed
+            revalidatePath('/user/profile'); // Revalidate profile page
             return { success: true, message: "Profile updated successfully." };
         } else {
             return { success: false, message: "Failed to update profile. User not found or no changes made." };
@@ -105,41 +104,59 @@ async function updateUserProfile(userId: number, formData: FormData): Promise<{ 
     }
 }
 
-// Server Action to delete user account
+// Server Action to delete user account - Updated for 'user' and 'loan' schema
 async function deleteUserAccount(userId: number): Promise<{ success: boolean; message: string }> {
     'use server';
      if (isNaN(userId) || userId <= 0) return { success: false, message: "Invalid user ID." };
 
     console.log(`Attempting to delete account for User ID: ${userId}`);
     try {
-         // 1. Check for active loans
-         const activeLoans = await query<{ LoanID: number }[]>("SELECT LoanID FROM Loans WHERE UserID = ? AND Status = 'borrowed'", [userId]);
+         // 1. Check for active loans (ReturnDate is NULL)
+         // --- Match schema: Use `loan` table ---
+         const activeLoans = await query<{ LoanID: number }[]>("SELECT LoanID FROM loan WHERE UserID = ? AND ReturnDate IS NULL", [userId]);
          if (activeLoans.length > 0) {
              return { success: false, message: "Cannot delete account with active loans. Please return all borrowed books first." };
          }
 
-         // 2. Optionally handle reservations (cancel them?)
-          await query("UPDATE Reservations SET Status = 'cancelled' WHERE UserID = ? AND Status = 'active'", [userId]);
+         // 2. Optionally handle reservations (cancel 'Pending' ones)
+         // --- Match schema: Use `reservation` table ---
+          await query("DELETE FROM reservation WHERE UserID = ? AND Status = 'Pending'", [userId]);
 
+         // 3. Optionally handle other dependencies (feedback, wishlist - maybe keep anonymized or delete)
+          // Example: Delete wishlist items
+          await query("DELETE FROM wishlist WHERE UserID = ?", [userId]);
+          // Example: Nullify UserID in feedback (if schema allows NULL)
+          // await query("UPDATE feedback SET UserID = NULL WHERE UserID = ?", [userId]);
+          // Example: Delete feedback (more destructive)
+          await query("DELETE FROM feedback WHERE UserID = ?", [userId]);
 
-         // 3. Optionally handle other dependencies (feedback, wishlist - maybe keep anonymized?)
 
          // 4. Delete the user
-        const result = await query<{ affectedRows: number }>("DELETE FROM Users WHERE UserID = ?", [userId]);
+         // --- Match schema: Use `user` table ---
+        const result = await query<{ affectedRows: number }>("DELETE FROM user WHERE UserId = ?", [userId]);
 
         if (result.affectedRows > 0) {
-            // IMPORTANT: Log the user out after deletion! This needs integration with your auth system.
             console.log(`User account ${userId} deleted successfully.`);
-            // Invalidate session/token here
+            // IMPORTANT: Invalidate session/token here via auth provider/logout action
+             await logoutAction(); // Call the logout action
             return { success: true, message: "Account deleted successfully." };
         } else {
             return { success: false, message: "Failed to delete account. User not found." };
         }
     } catch (error) {
         console.error("Error deleting account:", error);
-        return { success: false, message: "Database error occurred while deleting account." };
+        // Check for foreign key constraint errors
+        let message = "Database error occurred while deleting account.";
+        if (error instanceof Error && error.message.includes('foreign key constraint fails')) {
+             message = "Cannot delete user due to related records (e.g., penalties). Please contact support.";
+         }
+        return { success: false, message: message };
     }
 }
+
+
+// Import logoutAction
+import { logoutAction } from '@/app/actions/auth-actions';
 
 
 export default function UserProfilePage() {
@@ -156,7 +173,7 @@ export default function UserProfilePage() {
   useEffect(() => {
     if (!loggedInUserId) {
         toast({title: "Authentication Error", description: "Please log in to view your profile.", variant: "destructive"});
-        router.push('/user/dashboard'); // Redirect if not logged in (login page removed)
+        router.push('/login'); // Redirect if not logged in
         return;
     }
 
@@ -167,13 +184,13 @@ export default function UserProfilePage() {
           setUser(fetchedUser);
         } else {
           toast({ title: "Error", description: "Could not load user profile.", variant: "destructive" });
-          // Maybe redirect to login or dashboard
-           router.push('/user/dashboard');
+           router.push('/user/dashboard'); // Redirect to dashboard if profile fails
         }
       })
       .catch(err => {
            console.error("Profile fetch error:", err);
            toast({ title: "Error", description: "An error occurred while fetching your profile.", variant: "destructive" });
+           router.push('/user/dashboard');
       })
       .finally(() => setIsLoading(false));
   }, [loggedInUserId, router, toast]);
@@ -185,7 +202,7 @@ export default function UserProfilePage() {
     setIsSubmitting(true);
     const formData = new FormData(event.currentTarget);
 
-    const result = await updateUserProfile(user.UserID, formData);
+    const result = await updateUserProfile(user.UserId, formData); // Use UserId
 
     setIsSubmitting(false);
     if (result.success) {
@@ -200,15 +217,14 @@ export default function UserProfilePage() {
    const handleDeleteAccount = async () => {
         if (!user) return;
         setIsDeleting(true);
-        const result = await deleteUserAccount(user.UserID);
-        setIsDeleting(false);
+        const result = await deleteUserAccount(user.UserId); // Use UserId
+        // No need to set isDeleting false if redirecting
 
         if (result.success) {
              toast({ title: "Account Deleted", description: result.message });
-             // IMPORTANT: Need to trigger logout mechanism here
-             console.log("Need to log user out now...");
-             router.push('/'); // Redirect to home page after deletion
+             // Logout action handles redirect
         } else {
+            setIsDeleting(false); // Only set if deletion failed
             toast({ title: "Deletion Failed", description: result.message, variant: "destructive" });
         }
     };
@@ -226,50 +242,61 @@ export default function UserProfilePage() {
 
         {isLoading ? (
           <CardContent className="space-y-6">
-            <div className="space-y-2"><Skeleton className="h-4 w-20" /><Skeleton className="h-10 w-full" /></div>
+            {/* Skeletons adjusted for new fields */}
+            <div className="space-y-2"><Skeleton className="h-4 w-16" /><Skeleton className="h-10 w-full" /></div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-2"><Skeleton className="h-4 w-24" /><Skeleton className="h-10 w-full" /></div>
-                <div className="space-y-2"><Skeleton className="h-4 w-24" /><Skeleton className="h-10 w-full" /></div>
+                 <div className="space-y-2"><Skeleton className="h-4 w-20" /><Skeleton className="h-10 w-full" /></div>
+                 <div className="space-y-2"><Skeleton className="h-4 w-16" /><Skeleton className="h-10 w-full" /></div>
             </div>
-             <div className="space-y-2"><Skeleton className="h-4 w-16" /><Skeleton className="h-10 w-full" /></div>
-             <Skeleton className="h-10 w-full" />
+            <div className="space-y-2"><Skeleton className="h-4 w-24" /><Skeleton className="h-20 w-full" /></div>
+            <div className="space-y-2"><Skeleton className="h-4 w-28" /><Skeleton className="h-10 w-full" /></div>
+             <div className="space-y-2"><Skeleton className="h-4 w-24" /><Skeleton className="h-10 w-full" /></div>
+             <Skeleton className="h-10 w-full mt-4" />
           </CardContent>
         ) : user ? (
           <>
             <form onSubmit={handleProfileUpdate}>
               <CardContent className="space-y-4">
+                 {/* Display fields according to 'user' schema */}
                 <div className="space-y-2">
-                  <Label htmlFor="username">Username</Label>
-                  <Input id="username" value={user.Username} disabled />
-                   <p className="text-xs text-muted-foreground">Username cannot be changed.</p>
+                  <Label htmlFor="name">Name <span className="text-destructive">*</span></Label>
+                  <Input id="name" name="name" defaultValue={user.Name} required disabled={isSubmitting}/>
                 </div>
                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="space-y-2">
-                        <Label htmlFor="firstName">First Name</Label>
-                        <Input id="firstName" name="firstName" defaultValue={user.FirstName || ''} disabled={isSubmitting}/>
+                        <Label htmlFor="email">Email <span className="text-destructive">*</span></Label>
+                        <Input id="email" name="email" type="email" defaultValue={user.Email} required disabled={isSubmitting}/>
                     </div>
                     <div className="space-y-2">
-                        <Label htmlFor="lastName">Last Name</Label>
-                        <Input id="lastName" name="lastName" defaultValue={user.LastName || ''} disabled={isSubmitting}/>
+                        <Label htmlFor="phone">Phone</Label>
+                        <Input id="phone" name="phone" defaultValue={user.Phone || ''} disabled={isSubmitting}/>
                     </div>
                  </div>
-                <div className="space-y-2">
-                  <Label htmlFor="email">Email <span className="text-destructive">*</span></Label>
-                  <Input id="email" name="email" type="email" defaultValue={user.Email} required disabled={isSubmitting}/>
-                </div>
-                {/* Add password change section if needed - Requires careful implementation */}
-                {/* <Separator className="my-4" />
-                <h3 className="text-lg font-medium">Change Password</h3>
                  <div className="space-y-2">
-                    <Label htmlFor="currentPassword">Current Password</Label>
-                    <Input id="currentPassword" name="currentPassword" type="password" disabled={isSubmitting} />
+                    <Label htmlFor="address">Address</Label>
+                    <Textarea
+                        id="address"
+                        name="address"
+                        defaultValue={user.Address || ''}
+                        className="min-h-[60px]"
+                        disabled={isSubmitting}
+                    />
                  </div>
-                 <div className="space-y-2">
-                    <Label htmlFor="newPassword">New Password</Label>
-                    <Input id="newPassword" name="newPassword" type="password" disabled={isSubmitting} />
-                 </div> */}
+                  {/* Display Membership Type and Join Date (read-only) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                     <div className="space-y-2">
+                        <Label>Membership Type</Label>
+                        <Input value={user.MembershipType ? user.MembershipType.charAt(0).toUpperCase() + user.MembershipType.slice(1) : 'N/A'} disabled />
+                     </div>
+                     <div className="space-y-2">
+                         <Label>Date Joined</Label>
+                         <Input value={isValid(user.JoinDate) ? format(user.JoinDate, 'PPP') : 'N/A'} disabled />
+                     </div>
+                  </div>
+
+                {/* Password change section removed - handle separately */}
               </CardContent>
-              <CardFooter className="flex flex-col sm:flex-row justify-between items-center gap-4">
+              <CardFooter className="flex flex-col sm:flex-row justify-between items-center gap-4 border-t pt-6 mt-4">
                  <Button type="submit" disabled={isSubmitting}>
                     {isSubmitting ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Saving...</> : 'Save Changes'}
                  </Button>
@@ -277,14 +304,14 @@ export default function UserProfilePage() {
                  <AlertDialog>
                     <AlertDialogTrigger asChild>
                          <Button variant="destructive" disabled={isDeleting}>
-                            <Trash2 className="mr-2 h-4 w-4" /> Delete Account
+                            <Trash2 className="mr-2 h-4 w-4" /> Delete My Account
                          </Button>
                     </AlertDialogTrigger>
                     <AlertDialogContent>
                         <AlertDialogHeader>
                         <AlertDialogTitle className="flex items-center gap-2"><ShieldAlert className="h-5 w-5 text-destructive"/>Are you absolutely sure?</AlertDialogTitle>
                         <AlertDialogDescription>
-                            This action cannot be undone. This will permanently delete your account and remove your data from our servers. Any active loans must be returned first.
+                            This action cannot be undone. This will permanently delete your account and remove your associated data (wishlist, feedback). Any active loans must be returned first.
                         </AlertDialogDescription>
                         </AlertDialogHeader>
                         <AlertDialogFooter>
