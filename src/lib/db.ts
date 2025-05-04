@@ -28,11 +28,10 @@ function getPool(): mysql.Pool {
       pool.on('error', (err) => {
         console.error('MySQL Pool Error:', err.code, err.message);
         // Depending on the error, you might want to attempt to recreate the pool or exit
-        if (err.code === 'PROTOCOL_CONNECTION_LOST') {
-          console.error('Database connection lost. Attempting to reset pool (optional).');
-          // Resetting the pool might be complex; ensure it's handled carefully
-          // pool = null; // Or implement a more robust reconnection strategy
-        }
+         if (err.code === 'PROTOCOL_CONNECTION_LOST' || err.code === 'POOL_CLOSED') {
+             console.error('Database connection lost or pool closed. Attempting to reset pool (optional).');
+             pool = null; // Reset pool to allow recreation on next query
+         }
       });
 
     } catch (error: any) {
@@ -94,7 +93,12 @@ export async function query<T>(sql: string, params?: any[]): Promise<T> {
       } else if (error.code === 'PROTOCOL_CONNECTION_LOST') {
           userFriendlyMessage = "Database connection lost. The server might have restarted, the connection timed out, or the connection limit was reached.";
           // Consider if pool reset is needed, but be cautious
-          console.error("PROTOCOL_CONNECTION_LOST occurred. Manual intervention or a robust reconnection strategy might be needed.");
+          console.error("PROTOCOL_CONNECTION_LOST occurred. Resetting pool reference.");
+          pool = null; // Reset pool to force recreation
+      } else if (error.code === 'POOL_CLOSED') {
+            userFriendlyMessage = "Database connection pool was closed. Attempting to reconnect.";
+            console.error("POOL_CLOSED occurred. Resetting pool reference.");
+            pool = null; // Reset pool to force recreation
       } else if (error.code === 'ETIMEDOUT' || error.code === 'ESOCKETTIMEDOUT') {
           userFriendlyMessage = `Database connection timed out while trying to connect to ${dbConfig.host}:${dbConfig.port}. Check network latency or increase 'connectTimeout' in dbConfig if needed. Current timeout: ${dbConfig.connectTimeout}ms.`;
       } else if (error.code === 'ER_PARSE_ERROR') {
@@ -134,15 +138,20 @@ export async function query<T>(sql: string, params?: any[]): Promise<T> {
 CREATE DATABASE IF NOT EXISTS library_management_system;
 USE library_management_system;
 
+-- Drop existing tables if necessary (use with caution in development!)
+-- DROP TABLE IF EXISTS Feedback, Wishlist, Reservations, Loans, Users, Books, Categories, Authors, Branches;
+
+-- Authors Table
 CREATE TABLE IF NOT EXISTS Authors (
     AuthorID INT AUTO_INCREMENT PRIMARY KEY,
     Name VARCHAR(255) NOT NULL,
     Biography TEXT,
     CreatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     UpdatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    UNIQUE KEY `idx_author_name` (`Name`) -- Added unique constraint
+    UNIQUE KEY `idx_author_name` (`Name`)
 );
 
+-- Categories Table
 CREATE TABLE IF NOT EXISTS Categories (
     CategoryID INT AUTO_INCREMENT PRIMARY KEY,
     Name VARCHAR(100) UNIQUE NOT NULL,
@@ -151,6 +160,7 @@ CREATE TABLE IF NOT EXISTS Categories (
     UpdatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 );
 
+-- Branches Table
 CREATE TABLE IF NOT EXISTS Branches (
     BranchID INT AUTO_INCREMENT PRIMARY KEY,
     Name VARCHAR(150) NOT NULL,
@@ -159,7 +169,7 @@ CREATE TABLE IF NOT EXISTS Branches (
     UpdatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 );
 
-
+-- Books Table
 CREATE TABLE IF NOT EXISTS Books (
     BookID INT AUTO_INCREMENT PRIMARY KEY,
     Title VARCHAR(255) NOT NULL,
@@ -173,33 +183,37 @@ CREATE TABLE IF NOT EXISTS Books (
     CategoryID INT,
     CreatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     UpdatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    FOREIGN KEY (AuthorID) REFERENCES Authors(AuthorID) ON DELETE SET NULL, -- Keep book if author deleted, set AuthorID to NULL
-    FOREIGN KEY (CategoryID) REFERENCES Categories(CategoryID) ON DELETE SET NULL, -- Keep book if category deleted, set CategoryID to NULL
-    FOREIGN KEY (BranchID) REFERENCES Branches(BranchID) ON DELETE SET NULL, -- Keep book if branch deleted, set BranchID to NULL
+    FOREIGN KEY (AuthorID) REFERENCES Authors(AuthorID) ON DELETE SET NULL,
+    FOREIGN KEY (CategoryID) REFERENCES Categories(CategoryID) ON DELETE SET NULL,
+    FOREIGN KEY (BranchID) REFERENCES Branches(BranchID) ON DELETE SET NULL,
     INDEX `idx_book_title` (`Title`),
     INDEX `idx_book_isbn` (`ISBN`)
 );
 
-
+-- Users Table
 CREATE TABLE IF NOT EXISTS Users (
     UserID INT AUTO_INCREMENT PRIMARY KEY,
     Username VARCHAR(100) UNIQUE NOT NULL,
-    PasswordHash VARCHAR(255) NOT NULL, -- Store hashed passwords ONLY
+    PasswordHash VARCHAR(255) NOT NULL,
     Email VARCHAR(255) UNIQUE NOT NULL,
     FirstName VARCHAR(100),
     LastName VARCHAR(100),
     Role ENUM('user', 'admin') DEFAULT 'user',
+    MembershipType ENUM('regular', 'premium') DEFAULT 'regular', -- Added MembershipType
     CreatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     UpdatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 );
 
--- Insert default users (Use secure password hashing in real application!)
--- Passwords here are 'admin' and 'user' for MVP. HASH THESE PROPERLY in production.
-INSERT IGNORE INTO Users (Username, PasswordHash, Email, FirstName, LastName, Role) VALUES
-('admin', '$2b$10$PLACEHOLDER_ADMIN_HASH', 'admin@libradesk.com', 'Admin', 'User', 'admin'), -- Replace hash
-('user', '$2b$10$PLACEHOLDER_USER_HASH', 'user@libradesk.com', 'Regular', 'User', 'user');    -- Replace hash
+-- Insert default users (Replace hashes with secure ones!)
+-- Passwords: 'admin' and 'user' (BCrypt hashes generated for these)
+-- Generate secure hashes using a library like bcrypt in your setup script/environment.
+-- Example: bcrypt.hashSync('admin', 10) and bcrypt.hashSync('user', 10)
+INSERT IGNORE INTO Users (Username, PasswordHash, Email, FirstName, LastName, Role, MembershipType) VALUES
+('admin', '$2b$10$ PLACEHOLDER_ADMIN_HASH', 'admin@libradesk.com', 'Admin', 'User', 'admin', 'premium'), -- Replace hash
+('user', '$2b$10$ PLACEHOLDER_USER_HASH', 'user@libradesk.com', 'Regular', 'User', 'user', 'regular');    -- Replace hash
 
 
+-- Loans Table
 CREATE TABLE IF NOT EXISTS Loans (
     LoanID INT AUTO_INCREMENT PRIMARY KEY,
     BookID INT NOT NULL,
@@ -210,28 +224,30 @@ CREATE TABLE IF NOT EXISTS Loans (
     Status ENUM('borrowed', 'returned', 'overdue') DEFAULT 'borrowed',
     CreatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     UpdatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    FOREIGN KEY (BookID) REFERENCES Books(BookID) ON DELETE RESTRICT, -- Prevent deleting a book with active loans
-    FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE RESTRICT, -- Prevent deleting a user with active loans
+    FOREIGN KEY (BookID) REFERENCES Books(BookID) ON DELETE RESTRICT,
+    FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE RESTRICT,
     INDEX `idx_loan_user_book` (`UserID`, `BookID`),
     INDEX `idx_loan_status_due` (`Status`, `DueDate`)
 );
 
+-- Reservations Table
 CREATE TABLE IF NOT EXISTS Reservations (
     ReservationID INT AUTO_INCREMENT PRIMARY KEY,
     BookID INT NOT NULL,
     UserID INT NOT NULL,
     ReservationDate DATETIME NOT NULL,
-    Status ENUM('active', 'fulfilled', 'cancelled', 'expired') DEFAULT 'active', -- Added 'expired'
-    FulfilledDate DATETIME, -- When the book became available for this user
-    ExpiryDate DATETIME, -- When the reservation pickup window expires (optional)
+    Status ENUM('active', 'fulfilled', 'cancelled', 'expired') DEFAULT 'active',
+    FulfilledDate DATETIME,
+    ExpiryDate DATETIME,
     CreatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     UpdatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    FOREIGN KEY (BookID) REFERENCES Books(BookID) ON DELETE CASCADE, -- If book is deleted, cancel reservations
-    FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE CASCADE, -- If user is deleted, cancel reservations
-    UNIQUE KEY `idx_reservation_user_book_active` (`UserID`, `BookID`, `Status`), -- Allow only one active reservation per user/book
+    FOREIGN KEY (BookID) REFERENCES Books(BookID) ON DELETE CASCADE,
+    FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE CASCADE,
+    UNIQUE KEY `idx_reservation_user_book_active` (`UserID`, `BookID`, `Status`),
     INDEX `idx_reservation_status_date` (`Status`, `ReservationDate`)
 );
 
+-- Wishlist Table
 CREATE TABLE IF NOT EXISTS Wishlist (
     WishlistItemID INT AUTO_INCREMENT PRIMARY KEY,
     UserID INT NOT NULL,
@@ -241,20 +257,21 @@ CREATE TABLE IF NOT EXISTS Wishlist (
     UpdatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE CASCADE,
     FOREIGN KEY (BookID) REFERENCES Books(BookID) ON DELETE CASCADE,
-    UNIQUE KEY `idx_wishlist_user_book` (UserID, BookID) -- Prevent duplicates per user
+    UNIQUE KEY `idx_wishlist_user_book` (UserID, BookID)
 );
 
+-- Feedback Table
 CREATE TABLE IF NOT EXISTS Feedback (
     FeedbackID INT AUTO_INCREMENT PRIMARY KEY,
     UserID INT NOT NULL,
-    BookID INT, -- Optional, can be NULL for general feedback
+    BookID INT,
     Rating INT CHECK (Rating IS NULL OR (Rating >= 1 AND Rating <= 5)),
     Comment TEXT NOT NULL,
     FeedbackDate DATETIME NOT NULL,
     CreatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     UpdatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE CASCADE,
-    FOREIGN KEY (BookID) REFERENCES Books(BookID) ON DELETE SET NULL, -- Keep feedback even if book deleted
+    FOREIGN KEY (BookID) REFERENCES Books(BookID) ON DELETE SET NULL,
     INDEX `idx_feedback_book` (`BookID`),
     INDEX `idx_feedback_user` (`UserID`)
 );

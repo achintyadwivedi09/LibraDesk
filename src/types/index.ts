@@ -26,6 +26,7 @@ export interface User {
   FirstName?: string | null;
   LastName?: string | null;
   Role: 'user' | 'admin';
+  MembershipType: 'regular' | 'premium'; // Added MembershipType
   CreatedAt: Date;
   UpdatedAt: Date;
 }

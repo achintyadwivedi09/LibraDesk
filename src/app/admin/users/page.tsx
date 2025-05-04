@@ -5,7 +5,7 @@ import type { User } from '@/types';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { MoreHorizontal, UserCog } from "lucide-react";
+import { MoreHorizontal, UserCog, Trash2, Crown, User as UserIcon } from "lucide-react"; // Added Crown, UserIcon
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -15,13 +15,14 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Button } from '@/components/ui/button'; // Import Button
 import Link from 'next/link'; // Import Link
+import { format } from 'date-fns'; // For date formatting
 
 // Function to fetch users from the database
 async function getUsers(): Promise<User[]> {
   const sql = `
-    SELECT UserID, Username, Email, FirstName, LastName, Role, CreatedAt, UpdatedAt
+    SELECT UserID, Username, Email, FirstName, LastName, Role, MembershipType, CreatedAt, UpdatedAt
     FROM Users
-    ORDER BY Username ASC
+    ORDER BY CreatedAt DESC -- Show newest users first
   `;
   try {
     const users = await query<User[]>(sql);
@@ -37,12 +38,11 @@ async function getUsers(): Promise<User[]> {
   }
 }
 
-// Placeholder function for future actions (edit, delete)
-async function deleteUserAction(userId: number) {
+// Server Action for deleting a user
+async function deleteUserAction(userId: number): Promise<{ success: boolean; message: string }> {
     'use server';
     console.log(`Attempting to delete user with ID: ${userId}`);
     // IMPORTANT: Add logic to prevent deleting the last admin, check dependencies, etc.
-    // For now, just a placeholder delete
     try {
          // Check if user has active loans
         const loans = await query<{ LoanID: number }[]>('SELECT LoanID FROM Loans WHERE UserID = ? AND Status = ?', [userId, 'borrowed']);
@@ -59,22 +59,20 @@ async function deleteUserAction(userId: number) {
         }
 
         // Prevent deleting the only admin user (example logic)
-        if (true /* Check if this user is the last admin */) {
-             const userRoleResult = await query<{ Role: 'user' | 'admin'}[]>("SELECT Role FROM Users WHERE UserID = ?", [userId]);
-             if (userRoleResult.length > 0 && userRoleResult[0].Role === 'admin') {
-                 const adminCountResult = await query<{ count: number }[]>("SELECT COUNT(*) as count FROM Users WHERE Role = 'admin'");
-                 if (adminCountResult.length > 0 && adminCountResult[0].count <= 1) {
-                     console.error(`Cannot delete user ${userId}: This is the last admin account.`);
-                     return { success: false, message: "Cannot delete the last administrator account." };
-                 }
+         const userRoleResult = await query<{ Role: 'user' | 'admin'}[]>("SELECT Role FROM Users WHERE UserID = ?", [userId]);
+         if (userRoleResult.length > 0 && userRoleResult[0].Role === 'admin') {
+             const adminCountResult = await query<{ count: number }[]>("SELECT COUNT(*) as count FROM Users WHERE Role = 'admin'");
+             if (adminCountResult.length > 0 && adminCountResult[0].count <= 1) {
+                 console.error(`Cannot delete user ${userId}: This is the last admin account.`);
+                 return { success: false, message: "Cannot delete the last administrator account." };
              }
-        }
+         }
 
 
         const result = await query<{ affectedRows: number }>('DELETE FROM Users WHERE UserID = ?', [userId]);
         if (result.affectedRows > 0) {
              console.log(`User ${userId} deleted successfully.`);
-            // revalidatePath('/admin/users'); // Need to import revalidatePath
+            // revalidatePath('/admin/users'); // Needs revalidation for UI update
             return { success: true, message: "User deleted successfully." };
         } else {
              console.error(`Failed to delete user ${userId}: User not found.`);
@@ -84,6 +82,41 @@ async function deleteUserAction(userId: number) {
         console.error(`Error deleting user ${userId}:`, error);
         return { success: false, message: "Database error during deletion." };
     }
+}
+
+// Helper component for delete confirmation (using basic confirm for now)
+function DeleteUserButton({ userId, username }: { userId: number; username: string }) {
+    'use client';
+    const [isDeleting, setIsDeleting] = React.useState(false);
+
+    const handleDelete = async () => {
+        const confirmDelete = confirm(`Are you sure you want to delete user "${username}"? This action cannot be undone and requires returning all books first.`);
+        if (confirmDelete) {
+            setIsDeleting(true);
+            const result = await deleteUserAction(userId);
+            setIsDeleting(false);
+            if (!result.success) {
+                alert(result.message); // Simple alert for now, use toast in full app
+            } else {
+                window.location.reload(); // Simple refresh for MVP
+            }
+        }
+    };
+
+    return (
+        <DropdownMenuItem
+            className="text-destructive flex items-center gap-2 cursor-pointer"
+            onClick={handleDelete}
+            disabled={isDeleting}
+            onSelect={(e) => e.preventDefault()} // prevent default closing
+        >
+            {isDeleting ? (
+                <> <Trash2 className="h-4 w-4 animate-spin" /> Deleting...</>
+            ) : (
+                <> <Trash2 className="h-4 w-4" /> Delete User </>
+            )}
+        </DropdownMenuItem>
+    );
 }
 
 export default async function AdminUsersPage() {
@@ -106,11 +139,13 @@ export default async function AdminUsersPage() {
           <Table>
             <TableHeader>
               <TableRow>
+                 <TableHead className="w-[80px]">User ID</TableHead>
                 <TableHead>Username</TableHead>
                 <TableHead>Email</TableHead>
                 <TableHead className="hidden md:table-cell">Name</TableHead>
                 <TableHead>Role</TableHead>
-                <TableHead className="hidden lg:table-cell">Registered On</TableHead>
+                <TableHead>Membership</TableHead> {/* Added Membership Column */}
+                <TableHead className="hidden lg:table-cell">Date Joined</TableHead> {/* Renamed */}
                 <TableHead>
                   <span className="sr-only">Actions</span>
                 </TableHead>
@@ -120,17 +155,25 @@ export default async function AdminUsersPage() {
               {users.length > 0 ? (
                 users.map((user) => (
                   <TableRow key={user.UserID}>
+                    <TableCell className="font-mono text-xs text-muted-foreground">{user.UserID}</TableCell>
                     <TableCell className="font-medium">{user.Username}</TableCell>
                     <TableCell>{user.Email}</TableCell>
                     <TableCell className="hidden md:table-cell">
-                      {user.FirstName || user.LastName ? `${user.FirstName || ''} ${user.LastName || ''}`.trim() : 'N/A'}
+                      {user.FirstName || user.LastName ? `${user.FirstName || ''} ${user.LastName || ''}`.trim() : <span className="text-muted-foreground italic">N/A</span>}
                     </TableCell>
                     <TableCell>
                       <Badge variant={user.Role === 'admin' ? 'destructive' : 'secondary'}>
+                         {user.Role === 'admin' ? <UserCog className="h-3 w-3 mr-1 inline-block" /> : <UserIcon className="h-3 w-3 mr-1 inline-block" />}
                         {user.Role}
                       </Badge>
                     </TableCell>
-                    <TableCell className="hidden lg:table-cell">{user.CreatedAt.toLocaleDateString()}</TableCell>
+                    <TableCell> {/* Membership Cell */}
+                       <Badge variant={user.MembershipType === 'premium' ? 'default' : 'outline'}>
+                         {user.MembershipType === 'premium' && <Crown className="h-3 w-3 mr-1 inline-block" />}
+                         {user.MembershipType.charAt(0).toUpperCase() + user.MembershipType.slice(1)}
+                       </Badge>
+                    </TableCell>
+                    <TableCell className="hidden lg:table-cell">{format(user.CreatedAt, 'PP')}</TableCell> {/* Formatted Date */}
                     <TableCell>
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
@@ -147,24 +190,7 @@ export default async function AdminUsersPage() {
                                 <UserCog className="h-4 w-4"/> Edit User
                              </Link>
                           </DropdownMenuItem>
-                          {/* TODO: Implement Delete Confirmation Dialog */}
-                           <DropdownMenuItem
-                                className="text-destructive flex items-center gap-2 cursor-pointer"
-                                onClick={async () => {
-                                    const confirmDelete = confirm(`Are you sure you want to delete user "${user.Username}"? This action cannot be undone.`);
-                                    if (confirmDelete) {
-                                        const result = await deleteUserAction(user.UserID);
-                                        // TODO: Show toast message
-                                        if (!result.success) {
-                                            alert(result.message); // Simple alert for MVP
-                                        } else {
-                                            window.location.reload(); // Simple refresh
-                                        }
-                                    }
-                                }}
-                            >
-                               <Trash2 className="h-4 w-4"/> Delete User
-                            </DropdownMenuItem>
+                          <DeleteUserButton userId={user.UserID} username={user.Username} />
                         </DropdownMenuContent>
                       </DropdownMenu>
                     </TableCell>
@@ -172,7 +198,7 @@ export default async function AdminUsersPage() {
                 ))
                ) : (
                  <TableRow>
-                    <TableCell colSpan={6} className="text-center text-muted-foreground py-8">
+                    <TableCell colSpan={8} className="text-center text-muted-foreground py-8"> {/* Updated colspan */}
                       No users found.
                     </TableCell>
                  </TableRow>
@@ -191,5 +217,5 @@ export default async function AdminUsersPage() {
   );
 }
 
-import { Trash2 } from 'lucide-react'; // Import Trash2 icon
-
+// Need React for client component
+import * as React from 'react';
