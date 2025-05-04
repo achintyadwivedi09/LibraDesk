@@ -1,14 +1,29 @@
 'use server'; // Fetch data on the server
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Users, Book, Library, AlertTriangle, MessageSquareQuote, Activity } from "lucide-react";
+import { Users, Book, Library, AlertTriangle, MessageSquareQuote, Activity, DatabaseZap } from "lucide-react";
 import AdminLayout from '@/app/admin/layout'; // Import the layout
 import { query } from '@/lib/db'; // Import query function
 import Link from "next/link";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"; // Import Alert components
+
+interface DashboardSummary {
+  totalBooks: number;
+  activeUsers: number;
+  currentLoans: number;
+  overdueItems: number;
+  totalFeedback: number;
+  error?: string; // Add an optional error field
+}
+
 
 // Data fetching function
-async function getDashboardSummary() {
+async function getDashboardSummary(): Promise<DashboardSummary> {
   try {
+    // Check DB connection before running parallel queries
+    // A simple query to test connection
+    await query('SELECT 1');
+
     const [totalBooksResult, activeUsersResult, currentLoansResult, overdueLoansResult, feedbackCountResult] = await Promise.all([
       query<{ count: number }[]>('SELECT COUNT(*) as count FROM Books'),
       // Define "active" users (e.g., logged in recently, or just total users for now)
@@ -33,15 +48,16 @@ async function getDashboardSummary() {
       overdueItems, // Renamed from overduePenalties for clarity
       totalFeedback,
     };
-  } catch (error) {
+  } catch (error: any) {
     console.error("Failed to fetch dashboard summary:", error);
-    // Return default values on error
+    // Return default values and the error message
     return {
       totalBooks: 0,
       activeUsers: 0,
       currentLoans: 0,
       overdueItems: 0,
       totalFeedback: 0,
+      error: error.message || "An unknown error occurred while fetching dashboard data.",
     };
   }
 }
@@ -54,6 +70,21 @@ export default async function AdminDashboardPage() {
     <AdminLayout> {/* Wrap content in the layout */}
         <div className="flex-1 space-y-6 p-4 md:p-8"> {/* Use consistent padding */}
             <h2 className="text-3xl font-bold tracking-tight">Admin Dashboard</h2>
+
+             {/* Display error message if fetching failed */}
+            {summaryData.error && (
+                 <Alert variant="destructive">
+                    <DatabaseZap className="h-4 w-4" />
+                    <AlertTitle>Database Connection Error</AlertTitle>
+                    <AlertDescription>
+                        Could not load dashboard data. Please ensure the database server is running and accessible.
+                        <br />
+                        <span className="text-xs font-mono mt-1 block">Details: {summaryData.error}</span>
+                    </AlertDescription>
+                </Alert>
+            )}
+
+
             <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5"> {/* Adjusted grid */}
                 <Link href="/admin/books">
                     <Card className="hover:shadow-md transition-shadow cursor-pointer">
