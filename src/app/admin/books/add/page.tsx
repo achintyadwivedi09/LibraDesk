@@ -6,73 +6,11 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea"; // Assuming Textarea component exists for potential description field later
+// import { Textarea } from "@/components/ui/textarea"; // Assuming Textarea component exists for potential description field later
 import { useToast } from "@/hooks/use-toast";
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Loader2 } from 'lucide-react';
 import Link from 'next/link';
-import { query } from '@/lib/db'; // Import the query function
-
-// Server action to add a book to the database
-async function addBookAction(formData: FormData): Promise<{ success: boolean; message: string; bookId?: number }> {
-  'use server';
-
-  const title = formData.get('title') as string;
-  const isbn = formData.get('isbn') as string | null;
-  const genre = formData.get('genre') as string | null;
-  const year = formData.get('year') as string | null;
-  const totalCopies = formData.get('totalCopies') as string;
-  // Add AuthorID, CategoryID, BranchID later if using related tables
-
-  // Basic Validation
-  if (!title || !totalCopies) {
-    return { success: false, message: "Title and Total Copies are required." };
-  }
-
-  const totalCopiesNum = parseInt(totalCopies, 10);
-  if (isNaN(totalCopiesNum) || totalCopiesNum <= 0) {
-     return { success: false, message: "Total Copies must be a positive number." };
-  }
-
-  const yearNum = year ? parseInt(year, 10) : null;
-   if (year && (isNaN(yearNum) || yearNum < 1000 || yearNum > new Date().getFullYear() + 1)) { // Basic year validation
-     return { success: false, message: "Please enter a valid publication year." };
-   }
-
-  try {
-    // Ensure ISBN is unique if provided
-    if (isbn) {
-        const existingBook = await query<{ BookID: number }[]>('SELECT BookID FROM Books WHERE ISBN = ?', [isbn]);
-        if (existingBook.length > 0) {
-            return { success: false, message: `A book with ISBN ${isbn} already exists.` };
-        }
-    }
-
-    const sql = `
-      INSERT INTO Books (Title, ISBN, Genre, YearOfPublication, TotalCopies, AvailableCopies)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `;
-    // AvailableCopies initially equals TotalCopies
-    const params = [title, isbn || null, genre || null, yearNum, totalCopiesNum, totalCopiesNum];
-
-    const result = await query<{ insertId: number; affectedRows: number }>(sql, params);
-
-    if (result.affectedRows > 0) {
-      console.log(`Book added successfully with ID: ${result.insertId}`);
-      // Optionally revalidate path if needed, though redirect handles refresh
-      // revalidatePath('/admin/books');
-      return { success: true, message: "Book added successfully.", bookId: result.insertId };
-    } else {
-      return { success: false, message: "Failed to add book to database." };
-    }
-  } catch (error) {
-    console.error("Error adding book:", error);
-     let message = "Database error occurred.";
-     if (error instanceof Error && error.message.includes('Duplicate entry') && error.message.includes('ISBN')) {
-         message = `A book with ISBN ${isbn} already exists.`;
-     }
-    return { success: false, message: message };
-  }
-}
+import { addBookAction } from './actions'; // Import the server action
 
 
 export default function AddBookPage() {
@@ -107,11 +45,11 @@ export default function AddBookPage() {
 
   return (
     <div className="flex justify-center items-start min-h-screen p-4 md:p-8">
-      <Card className="w-full max-w-2xl shadow-lg">
-         <Link href="/admin/books" className="absolute top-4 left-4 text-muted-foreground hover:text-primary">
+      <Card className="w-full max-w-2xl shadow-lg relative">
+         <Link href="/admin/books" className="absolute top-4 left-4 text-muted-foreground hover:text-primary z-10">
             <ArrowLeft className="h-5 w-5 inline-block mr-1" /> Back to Books
           </Link>
-        <CardHeader>
+        <CardHeader className="pt-12"> {/* Add padding to avoid overlap */}
           <CardTitle>Add New Book</CardTitle>
           <CardDescription>Enter the details for the new book.</CardDescription>
         </CardHeader>
@@ -154,7 +92,7 @@ export default function AddBookPage() {
           </CardContent>
           <CardFooter>
             <Button type="submit" className="w-full" disabled={isLoading}>
-              {isLoading ? 'Adding Book...' : 'Add Book'}
+              {isLoading ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Adding Book...</> : 'Add Book'}
             </Button>
           </CardFooter>
         </form>

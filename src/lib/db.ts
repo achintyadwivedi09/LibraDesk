@@ -10,97 +10,113 @@ const dbConfig = {
   database: process.env.DB_NAME || 'library_management_system',
   port: process.env.DB_PORT ? parseInt(process.env.DB_PORT, 10) : 3306, // Default MySQL port
   waitForConnections: true,
-  connectionLimit: 10,
-  queueLimit: 0,
-  connectTimeout: 10000 // Add a connection timeout (10 seconds)
+  connectionLimit: 10, // Limit the number of connections
+  queueLimit: 0, // No limit on the queue
+  connectTimeout: 15000 // Increase connection timeout to 15 seconds
 };
 
 let pool: mysql.Pool | null = null;
-let poolCreationFailed = false; // Flag to prevent repeated creation attempts after failure
 
-function getPool(): mysql.Pool | null {
-  if (poolCreationFailed) {
-      console.error("MySQL Pool creation previously failed. Not attempting to recreate.");
-      return null;
-  }
+function getPool(): mysql.Pool {
   if (!pool) {
     try {
-        console.log(`Attempting to create MySQL Pool with config: host=${dbConfig.host}, port=${dbConfig.port}, user=${dbConfig.user}, database=${dbConfig.database}`);
-        pool = mysql.createPool(dbConfig);
-        console.log("MySQL Pool created successfully (initial check).");
+      console.log(`Attempting to create MySQL Pool with config: host=${dbConfig.host}, port=${dbConfig.port}, user=${dbConfig.user}, database=${dbConfig.database}`);
+      pool = mysql.createPool(dbConfig);
+      console.log("MySQL Pool created. Connection attempts will be made when queries are executed.");
 
-        // Optional: Test the connection immediately - This might hide the pool if the initial test fails
-        pool.getConnection()
-          .then(connection => {
-            console.log("Successfully got a connection from the pool.");
-            connection.release();
-          })
-          .catch(err => {
-            console.error("Error getting initial connection from pool:", err.message);
-            // Log potential reasons for connection refusal
-            if (err.code === 'ECONNREFUSED') {
-                console.error("Connection refused. Potential reasons:");
-                console.error(`  1. MySQL server is not running on ${dbConfig.host}:${dbConfig.port}.`);
-                console.error("  2. Firewall is blocking the connection.");
-                console.error("  3. Incorrect host or port configuration.");
-            } else if (err.code === 'ER_ACCESS_DENIED_ERROR') {
-                 console.error("Access denied. Check database username and password.");
-            } else if (err.code === 'ER_BAD_DB_ERROR') {
-                 console.error(`Database '${dbConfig.database}' does not exist.`);
-            }
-            poolCreationFailed = true; // Set flag after initial failure
-            pool = null; // Reset pool on initial connection failure
-          });
+      // Test connection on first query, not pool creation
+      // pool.getConnection()
+      //   .then(connection => {
+      //     console.log("Successfully got an initial connection from the pool for testing.");
+      //     connection.release();
+      //   })
+      //   .catch(err => {
+      //     // Log initial connection test failure, but don't prevent pool creation
+      //     console.warn("Warning: Initial connection test to the pool failed. Queries might fail if the DB is not running or accessible.", err.message);
+      //     // Log potential reasons based on error code
+      //     if (err.code === 'ECONNREFUSED') {
+      //         console.warn(`  -> Connection refused. Is the MySQL server running on ${dbConfig.host}:${dbConfig.port}?`);
+      //     } else if (err.code === 'ER_ACCESS_DENIED_ERROR') {
+      //          console.warn("  -> Access denied. Check database username and password.");
+      //     } else if (err.code === 'ER_BAD_DB_ERROR') {
+      //          console.warn(`  -> Database '${dbConfig.database}' does not exist.`);
+      //     }
+      //   });
 
     } catch (error: any) {
-        poolCreationFailed = true;
-        console.error("Critical error during MySQL Pool creation:", error.message);
-        pool = null; // Ensure pool is null on creation error
+      console.error("CRITICAL ERROR during MySQL Pool creation:", error.message);
+      // If createPool itself fails, pool will remain null. We should throw here.
+      throw new Error(`Failed to create database pool: ${error.message}`);
     }
   }
+   if (!pool) {
+     // This case should theoretically not be reached if createPool succeeded or threw
+     throw new Error("Database pool is unexpectedly null after creation attempt.");
+   }
   return pool;
 }
 
 
 // Function to execute queries safely
 export async function query<T>(sql: string, params?: any[]): Promise<T> {
-  const poolInstance = getPool();
-   if (!poolInstance) {
-      const errorMessage = "Database connection pool is not available. Check previous logs for connection errors (e.g., ECONNREFUSED). Ensure MySQL server is running and accessible.";
-      console.error(errorMessage);
-      throw new Error(errorMessage); // Throw a more informative error
+  let poolInstance: mysql.Pool;
+  try {
+      poolInstance = getPool(); // Get or create the pool
+  } catch (poolError: any) {
+      // Catch errors from getPool (e.g., critical creation failure)
+      console.error("Failed to get database pool:", poolError.message);
+      throw poolError; // Re-throw the error
   }
+
   let connection: mysql.PoolConnection | null = null;
   try {
+    // Attempt to get a connection from the pool
+    console.log(`Attempting to get connection for query: ${sql.substring(0, 50)}...`);
     connection = await poolInstance.getConnection();
+    console.log(`Connection acquired (ID: ${connection.threadId}). Executing query...`);
+
     const [results] = await connection.execute(sql, params);
+    console.log(`Query executed successfully. Releasing connection (ID: ${connection.threadId}).`);
+    connection.release(); // Release connection immediately after successful execution
+    connection = null; // Prevent double release in finally block
     return results as T;
+
   } catch (error: any) {
      console.error(`Database query error during execution of SQL: ${sql.substring(0, 100)}...`);
      console.error('Error Code:', error.code);
      console.error('Error Message:', error.message);
+     console.error('Stack Trace:', error.stack); // Log the full stack trace
 
      // Provide more specific feedback based on common errors
      let userFriendlyMessage = `Database query failed: ${error.message}`;
       if (error.code === 'ECONNREFUSED') {
-        userFriendlyMessage = `Database connection refused. Is the MySQL server running on ${dbConfig.host}:${dbConfig.port} and accessible?`;
+        userFriendlyMessage = `Database connection refused at ${dbConfig.host}:${dbConfig.port}. Please ensure the MySQL server is running, accessible from the application, and that the host/port configuration is correct. Check firewall settings if applicable.`;
+        console.error("Detailed ECONNREFUSED Check: Verify MySQL service status, network connectivity between app and DB server, and firewall rules.");
       } else if (error.code === 'ER_ACCESS_DENIED_ERROR') {
-        userFriendlyMessage = "Database access denied. Please check your database username and password.";
+        userFriendlyMessage = `Database access denied for user '${dbConfig.user}'. Please double-check the database username and password configuration. Also ensure the user has appropriate privileges for the '${dbConfig.database}' database.`;
       } else if (error.code === 'ER_BAD_DB_ERROR') {
-        userFriendlyMessage = `Database '${dbConfig.database}' not found. Please ensure it exists.`;
-      } else if (error.code === 'ER_NO_SUCH_TABLE' || error.message.includes('doesn\'t exist')) {
-          userFriendlyMessage = `Database table error: ${error.message}. Have you run the necessary migrations or table creation scripts?`;
+        userFriendlyMessage = `Database '${dbConfig.database}' not found. Please ensure the database exists on the server at ${dbConfig.host}.`;
+      } else if (error.code === 'ER_NO_SUCH_TABLE' || (error.message && error.message.includes('doesn\'t exist'))) {
+          userFriendlyMessage = `Database table error: ${error.message}. Have you run the necessary migrations or SQL scripts to create the required tables (e.g., Books, Users, Loans)?`;
       } else if (error.code === 'PROTOCOL_CONNECTION_LOST') {
-          userFriendlyMessage = "Database connection lost. The server might have restarted or the connection timed out.";
-          // Consider resetting the pool might help here, but could lead to cascading issues.
-          // pool = null;
-          // poolCreationFailed = false; // Allow recreation attempt next time? Risky.
+          userFriendlyMessage = "Database connection lost. The server might have restarted, the connection timed out, or the connection limit was reached.";
+          // Consider if pool reset is needed, but be cautious
+      } else if (error.code === 'ETIMEDOUT' || error.code === 'ESOCKETTIMEDOUT') {
+          userFriendlyMessage = `Database connection timed out while trying to connect to ${dbConfig.host}:${dbConfig.port}. Check network latency or increase 'connectTimeout' in dbConfig if needed. Current timeout: ${dbConfig.connectTimeout}ms.`;
       }
 
-    throw new Error(userFriendlyMessage);
-  } finally {
+    // Ensure connection is released even if execute fails
     if (connection) {
-      connection.release(); // Ensure connection is always released
+        console.log(`Releasing connection (ID: ${connection.threadId}) after error.`);
+        connection.release();
+    }
+
+    throw new Error(userFriendlyMessage); // Throw the potentially enhanced message
+  } finally {
+    // Final check to release connection if it wasn't released after success or error
+    if (connection) {
+      console.warn(`Connection (ID: ${connection.threadId}) was not released properly, releasing in finally block.`);
+      connection.release();
     }
   }
 }
@@ -113,6 +129,7 @@ export async function query<T>(sql: string, params?: any[]): Promise<T> {
 
 // IMPORTANT: Remember to create the 'library_management_system' database
 // and the necessary tables (Books, Users, Loans, etc.) in your MySQL server.
+// Ensure the MySQL server is running and accessible from your application container/host.
 // Example Book table structure (adjust as needed):
 /*
 CREATE DATABASE IF NOT EXISTS library_management_system;
@@ -176,9 +193,10 @@ CREATE TABLE IF NOT EXISTS Users (
 
 -- Insert default users (Use secure password hashing in real application!)
 -- Passwords here are 'admin' and 'user' for MVP. HASH THESE PROPERLY in production.
-INSERT IGNORE INTO Users (Username, PasswordHash, Email, Role) VALUES
-('admin', 'admin', 'admin@libradesk.com', 'admin'), -- Replace 'admin' hash
-('user', 'user', 'user@libradesk.com', 'user');      -- Replace 'user' hash
+-- Example using plain text for MVP - REPLACE with hashed passwords!
+INSERT IGNORE INTO Users (Username, PasswordHash, Email, FirstName, LastName, Role) VALUES
+('admin', 'admin', 'admin@libradesk.com', 'Admin', 'User', 'admin'),
+('user', 'user', 'user@libradesk.com', 'Regular', 'User', 'user');
 
 
 CREATE TABLE IF NOT EXISTS Loans (
