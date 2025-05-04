@@ -4,13 +4,26 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import Link from "next/link";
 import { BookOpenCheck } from "lucide-react";
+import { redirect } from 'next/navigation'; // Import redirect
 
 // Placeholder - Authentication logic needs to be implemented
 const handleAdminLogin = async (formData: FormData) => {
   "use server";
-  console.log("Admin Login attempt with:", Object.fromEntries(formData));
-  // TODO: Implement actual authentication against MySQL DB
-  // Redirect to /admin/dashboard on success
+  const username = formData.get("username");
+  const password = formData.get("password");
+
+  console.log("Admin Login attempt with:", { username, password });
+
+  // Basic MVP authentication
+  if (username === "admin" && password === "admin") {
+    console.log("Admin login successful");
+    redirect('/admin/dashboard'); // Redirect on success
+  } else {
+    console.error("Admin login failed: Invalid credentials");
+    // TODO: Add user feedback for failed login (e.g., using react-toast)
+    // For MVP, we just log the error. A redirect back to login with an error query param could also work.
+    // redirect('/admin/login?error=InvalidCredentials');
+  }
 };
 
 export default function AdminLoginPage() {

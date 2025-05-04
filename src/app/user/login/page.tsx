@@ -4,13 +4,25 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import Link from "next/link";
 import { BookOpenCheck } from "lucide-react";
+import { redirect } from 'next/navigation'; // Import redirect
 
 // Placeholder - Authentication logic needs to be implemented
 const handleUserLogin = async (formData: FormData) => {
   "use server";
-  console.log("User Login attempt with:", Object.fromEntries(formData));
-  // TODO: Implement actual authentication against MySQL DB
-  // Redirect to /user/dashboard on success
+  const userId = formData.get("userId"); // Can be ID or email
+  const password = formData.get("password");
+
+  console.log("User Login attempt with:", { userId, password });
+
+  // Basic MVP authentication
+  if (userId === "user" && password === "user") {
+    console.log("User login successful");
+    redirect('/user/dashboard'); // Redirect on success
+  } else {
+     console.error("User login failed: Invalid credentials");
+    // TODO: Add user feedback for failed login
+    // redirect('/user/login?error=InvalidCredentials');
+  }
 };
 
 export default function UserLoginPage() {
