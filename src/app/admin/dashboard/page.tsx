@@ -1,74 +1,137 @@
-// Placeholder for Admin Dashboard - requires layout and data fetching
+'use server'; // Fetch data on the server
+
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Users, Book, Library, AlertTriangle } from "lucide-react";
-// Import shared Admin Layout if created later
-// import AdminLayout from '@/components/layouts/admin-layout';
+import { Users, Book, Library, AlertTriangle, MessageSquareQuote, Activity } from "lucide-react";
+import AdminLayout from '@/app/admin/layout'; // Import the layout
+import { query } from '@/lib/db'; // Import query function
+import Link from "next/link";
 
-// Dummy data - replace with actual data fetching
-const summaryData = {
-  totalBooks: 1250,
-  activeUsers: 345,
-  currentLoans: 180,
-  overduePenalties: 15,
-};
+// Data fetching function
+async function getDashboardSummary() {
+  try {
+    const [totalBooksResult, activeUsersResult, currentLoansResult, overdueLoansResult, feedbackCountResult] = await Promise.all([
+      query<{ count: number }[]>('SELECT COUNT(*) as count FROM Books'),
+      // Define "active" users (e.g., logged in recently, or just total users for now)
+      query<{ count: number }[]>('SELECT COUNT(*) as count FROM Users WHERE Role = "user"'), // Example: Count all non-admin users
+      query<{ count: number }[]>('SELECT COUNT(*) as count FROM Loans WHERE Status = "borrowed" OR Status = "overdue"'),
+      query<{ count: number }[]>('SELECT COUNT(*) as count FROM Loans WHERE Status = "overdue" OR (Status != "returned" AND DueDate < CURDATE())'), // More accurate overdue check
+      query<{ count: number }[]>('SELECT COUNT(*) as count FROM Feedback'),
+    ]);
 
-export default function AdminDashboardPage() {
+    // Safely access counts, defaulting to 0
+    const totalBooks = totalBooksResult?.[0]?.count ?? 0;
+    const activeUsers = activeUsersResult?.[0]?.count ?? 0;
+    const currentLoans = currentLoansResult?.[0]?.count ?? 0;
+    const overdueItems = overdueLoansResult?.[0]?.count ?? 0;
+    const totalFeedback = feedbackCountResult?.[0]?.count ?? 0;
+
+
+    return {
+      totalBooks,
+      activeUsers,
+      currentLoans,
+      overdueItems, // Renamed from overduePenalties for clarity
+      totalFeedback,
+    };
+  } catch (error) {
+    console.error("Failed to fetch dashboard summary:", error);
+    // Return default values on error
+    return {
+      totalBooks: 0,
+      activeUsers: 0,
+      currentLoans: 0,
+      overdueItems: 0,
+      totalFeedback: 0,
+    };
+  }
+}
+
+
+export default async function AdminDashboardPage() {
+  const summaryData = await getDashboardSummary();
+
   return (
-    // <AdminLayout> // Wrap with AdminLayout when available
-    <div className="flex-1 space-y-4 p-8 pt-6">
-        <h2 className="text-3xl font-bold tracking-tight mb-6">Admin Dashboard</h2>
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-            <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">Total Books</CardTitle>
-                <Book className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-                <div className="text-2xl font-bold">{summaryData.totalBooks.toLocaleString()}</div>
-                {/* <p className="text-xs text-muted-foreground">+20.1% from last month</p> */}
-            </CardContent>
-            </Card>
-            <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">Active Users</CardTitle>
-                <Users className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-                <div className="text-2xl font-bold">{summaryData.activeUsers.toLocaleString()}</div>
-                {/* <p className="text-xs text-muted-foreground">+180.1% from last month</p> */}
-            </CardContent>
-            </Card>
-            <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">Current Loans</CardTitle>
-                <Library className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-                <div className="text-2xl font-bold">{summaryData.currentLoans.toLocaleString()}</div>
-                {/* <p className="text-xs text-muted-foreground">+19% from last month</p> */}
-            </CardContent>
-            </Card>
-            <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">Overdue Items</CardTitle>
-                <AlertTriangle className="h-4 w-4 text-destructive" />
-            </CardHeader>
-            <CardContent>
-                <div className="text-2xl font-bold text-destructive">{summaryData.overduePenalties.toLocaleString()}</div>
-                {/* <p className="text-xs text-muted-foreground">+2 since last hour</p> */}
-            </CardContent>
-            </Card>
+    <AdminLayout> {/* Wrap content in the layout */}
+        <div className="flex-1 space-y-6 p-4 md:p-8"> {/* Use consistent padding */}
+            <h2 className="text-3xl font-bold tracking-tight">Admin Dashboard</h2>
+            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5"> {/* Adjusted grid */}
+                <Link href="/admin/books">
+                    <Card className="hover:shadow-md transition-shadow cursor-pointer">
+                        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                            <CardTitle className="text-sm font-medium">Total Books</CardTitle>
+                            <Book className="h-4 w-4 text-muted-foreground" />
+                        </CardHeader>
+                        <CardContent>
+                            <div className="text-2xl font-bold">{summaryData.totalBooks.toLocaleString()}</div>
+                        </CardContent>
+                    </Card>
+                </Link>
+                <Link href="/admin/users">
+                    <Card className="hover:shadow-md transition-shadow cursor-pointer">
+                        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                            <CardTitle className="text-sm font-medium">Registered Users</CardTitle>
+                            <Users className="h-4 w-4 text-muted-foreground" />
+                        </CardHeader>
+                        <CardContent>
+                            <div className="text-2xl font-bold">{summaryData.activeUsers.toLocaleString()}</div>
+                        </CardContent>
+                    </Card>
+                </Link>
+                 {/* Link Loans card if/when Loans management page exists */}
+                <Card>
+                    <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                        <CardTitle className="text-sm font-medium">Current Loans</CardTitle>
+                        <Library className="h-4 w-4 text-muted-foreground" />
+                    </CardHeader>
+                    <CardContent>
+                        <div className="text-2xl font-bold">{summaryData.currentLoans.toLocaleString()}</div>
+                    </CardContent>
+                </Card>
+                 {/* Link Overdue card if/when Loans management page exists */}
+                <Card>
+                    <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                        <CardTitle className="text-sm font-medium">Overdue Items</CardTitle>
+                        <AlertTriangle className={`h-4 w-4 ${summaryData.overdueItems > 0 ? 'text-destructive' : 'text-muted-foreground'}`} />
+                    </CardHeader>
+                    <CardContent>
+                        <div className={`text-2xl font-bold ${summaryData.overdueItems > 0 ? 'text-destructive' : ''}`}>{summaryData.overdueItems.toLocaleString()}</div>
+                    </CardContent>
+                </Card>
+                 <Link href="/admin/feedback">
+                    <Card className="hover:shadow-md transition-shadow cursor-pointer">
+                        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                            <CardTitle className="text-sm font-medium">Feedback Count</CardTitle>
+                            <MessageSquareQuote className="h-4 w-4 text-muted-foreground" />
+                        </CardHeader>
+                        <CardContent>
+                            <div className="text-2xl font-bold">{summaryData.totalFeedback.toLocaleString()}</div>
+                        </CardContent>
+                    </Card>
+                 </Link>
+            </div>
+
+            {/* Placeholder for more dashboard components like charts or recent activity */}
+             <div className="grid gap-4 md:grid-cols-2 mt-6">
+                 <Card>
+                     <CardHeader>
+                         <CardTitle className="flex items-center gap-2"><Activity className="h-5 w-5"/>Recent Activity</CardTitle>
+                     </CardHeader>
+                     <CardContent>
+                         <p className="text-muted-foreground">Recent activity feed coming soon...</p>
+                         {/* Map recent logs/actions here */}
+                     </CardContent>
+                 </Card>
+                  <Card>
+                     <CardHeader>
+                         <CardTitle>System Overview</CardTitle>
+                     </CardHeader>
+                     <CardContent>
+                         <p className="text-muted-foreground">Charts and graphs coming soon...</p>
+                         {/* Add Chart components here */}
+                     </CardContent>
+                 </Card>
+            </div>
         </div>
-        {/* Add more dashboard components here, e.g., charts, recent activity */}
-         <div className="mt-8">
-            <h3 className="text-xl font-semibold mb-4">More Sections (Coming Soon)</h3>
-            <ul className="list-disc list-inside text-muted-foreground space-y-1">
-                <li>Recent Book Additions</li>
-                <li>Loan Activity Chart</li>
-                <li>System Logs Overview</li>
-            </ul>
-        </div>
-    </div>
-    // </AdminLayout>
+    </AdminLayout>
   );
 }
