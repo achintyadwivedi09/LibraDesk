@@ -48,10 +48,14 @@ export interface Reservation {
     BookID: number;
     UserID: number;
     ReservationDate: Date;
-    Status: 'active' | 'fulfilled' | 'cancelled';
+    Status: 'active' | 'fulfilled' | 'cancelled' | 'expired'; // Added 'expired'
+    FulfilledDate?: Date | null; // Added
+    ExpiryDate?: Date | null; // Added
     // Optional joined data
     BookTitle?: string;
     Username?: string;
+    CreatedAt: Date; // Added
+    UpdatedAt: Date; // Added
 }
 
 export interface WishlistItem {
@@ -61,6 +65,11 @@ export interface WishlistItem {
     AddedDate: Date;
     // Optional joined data
     BookTitle?: string;
+    AvailableCopies?: number; // Added for wishlist display
+    Genre?: string; // Added
+    YearOfPublication?: number; // Added
+    CreatedAt: Date; // Added
+    UpdatedAt: Date; // Added
 }
 
 export interface Feedback {
@@ -73,6 +82,8 @@ export interface Feedback {
      // Optional joined data
     Username?: string;
     BookTitle?: string;
+    CreatedAt: Date; // Added
+    UpdatedAt: Date; // Added
 }
 
 // You might add more types for Authors, Categories, Branches etc. if needed
@@ -81,16 +92,22 @@ export interface Author {
     AuthorID: number;
     Name: string;
     Biography?: string | null;
+    CreatedAt: Date; // Added
+    UpdatedAt: Date; // Added
 }
 
 export interface Category {
     CategoryID: number;
     Name: string;
     Description?: string | null;
+    CreatedAt: Date; // Added
+    UpdatedAt: Date; // Added
 }
 
 export interface Branch {
     BranchID: number;
     Name: string;
     Location?: string | null;
+    CreatedAt: Date; // Added
+    UpdatedAt: Date; // Added
 }

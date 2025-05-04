@@ -11,6 +11,7 @@ import {
   LogOut,
   BookOpenCheck,
   Settings, // Added Settings icon
+  UserCircle, // Added Author icon
 } from "lucide-react";
 import {
   Sidebar,
@@ -72,6 +73,14 @@ export default function AdminLayout({
                  <SidebarMenuButton isActive={isActive('/admin/books')} tooltip="Books">
                     <Book />
                     <span>Books</span>
+                 </SidebarMenuButton>
+                </Link>
+            </SidebarMenuItem>
+             <SidebarMenuItem>
+               <Link href="/admin/authors" passHref legacyBehavior>
+                 <SidebarMenuButton isActive={isActive('/admin/authors')} tooltip="Authors">
+                    <UserCircle />
+                    <span>Authors</span>
                  </SidebarMenuButton>
                 </Link>
             </SidebarMenuItem>

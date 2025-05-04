@@ -24,24 +24,16 @@ function getPool(): mysql.Pool {
       pool = mysql.createPool(dbConfig);
       console.log("MySQL Pool created. Connection attempts will be made when queries are executed.");
 
-      // Test connection on first query, not pool creation
-      // pool.getConnection()
-      //   .then(connection => {
-      //     console.log("Successfully got an initial connection from the pool for testing.");
-      //     connection.release();
-      //   })
-      //   .catch(err => {
-      //     // Log initial connection test failure, but don't prevent pool creation
-      //     console.warn("Warning: Initial connection test to the pool failed. Queries might fail if the DB is not running or accessible.", err.message);
-      //     // Log potential reasons based on error code
-      //     if (err.code === 'ECONNREFUSED') {
-      //         console.warn(`  -> Connection refused. Is the MySQL server running on ${dbConfig.host}:${dbConfig.port}?`);
-      //     } else if (err.code === 'ER_ACCESS_DENIED_ERROR') {
-      //          console.warn("  -> Access denied. Check database username and password.");
-      //     } else if (err.code === 'ER_BAD_DB_ERROR') {
-      //          console.warn(`  -> Database '${dbConfig.database}' does not exist.`);
-      //     }
-      //   });
+      // Optional: Add an event listener for errors on the pool itself
+      pool.on('error', (err) => {
+        console.error('MySQL Pool Error:', err.code, err.message);
+        // Depending on the error, you might want to attempt to recreate the pool or exit
+        if (err.code === 'PROTOCOL_CONNECTION_LOST') {
+          console.error('Database connection lost. Attempting to reset pool (optional).');
+          // Resetting the pool might be complex; ensure it's handled carefully
+          // pool = null; // Or implement a more robust reconnection strategy
+        }
+      });
 
     } catch (error: any) {
       console.error("CRITICAL ERROR during MySQL Pool creation:", error.message);
@@ -85,7 +77,7 @@ export async function query<T>(sql: string, params?: any[]): Promise<T> {
      console.error(`Database query error during execution of SQL: ${sql.substring(0, 100)}...`);
      console.error('Error Code:', error.code);
      console.error('Error Message:', error.message);
-     console.error('Stack Trace:', error.stack); // Log the full stack trace
+     // console.error('Stack Trace:', error.stack); // Optionally log the full stack trace for debugging
 
      // Provide more specific feedback based on common errors
      let userFriendlyMessage = `Database query failed: ${error.message}`;
@@ -101,8 +93,13 @@ export async function query<T>(sql: string, params?: any[]): Promise<T> {
       } else if (error.code === 'PROTOCOL_CONNECTION_LOST') {
           userFriendlyMessage = "Database connection lost. The server might have restarted, the connection timed out, or the connection limit was reached.";
           // Consider if pool reset is needed, but be cautious
+          console.error("PROTOCOL_CONNECTION_LOST occurred. Manual intervention or a robust reconnection strategy might be needed.");
       } else if (error.code === 'ETIMEDOUT' || error.code === 'ESOCKETTIMEDOUT') {
           userFriendlyMessage = `Database connection timed out while trying to connect to ${dbConfig.host}:${dbConfig.port}. Check network latency or increase 'connectTimeout' in dbConfig if needed. Current timeout: ${dbConfig.connectTimeout}ms.`;
+      } else if (error.code === 'ER_PARSE_ERROR') {
+          userFriendlyMessage = `SQL Syntax Error: ${error.message}. Check the SQL query for correctness.`;
+          console.error("Faulty SQL:", sql); // Log the problematic SQL
+          console.error("Parameters:", params);
       }
 
     // Ensure connection is released even if execute fails
@@ -130,7 +127,8 @@ export async function query<T>(sql: string, params?: any[]): Promise<T> {
 // IMPORTANT: Remember to create the 'library_management_system' database
 // and the necessary tables (Books, Users, Loans, etc.) in your MySQL server.
 // Ensure the MySQL server is running and accessible from your application container/host.
-// Example Book table structure (adjust as needed):
+
+// Example Schema Creation Statements (ensure these are run on your DB):
 /*
 CREATE DATABASE IF NOT EXISTS library_management_system;
 USE library_management_system;
@@ -140,7 +138,8 @@ CREATE TABLE IF NOT EXISTS Authors (
     Name VARCHAR(255) NOT NULL,
     Biography TEXT,
     CreatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    UpdatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    UpdatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY `idx_author_name` (`Name`) -- Added unique constraint
 );
 
 CREATE TABLE IF NOT EXISTS Categories (
@@ -173,16 +172,18 @@ CREATE TABLE IF NOT EXISTS Books (
     CategoryID INT,
     CreatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     UpdatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    FOREIGN KEY (AuthorID) REFERENCES Authors(AuthorID) ON DELETE SET NULL,
-    FOREIGN KEY (CategoryID) REFERENCES Categories(CategoryID) ON DELETE SET NULL,
-    FOREIGN KEY (BranchID) REFERENCES Branches(BranchID) ON DELETE SET NULL
+    FOREIGN KEY (AuthorID) REFERENCES Authors(AuthorID) ON DELETE SET NULL, -- Keep book if author deleted, set AuthorID to NULL
+    FOREIGN KEY (CategoryID) REFERENCES Categories(CategoryID) ON DELETE SET NULL, -- Keep book if category deleted, set CategoryID to NULL
+    FOREIGN KEY (BranchID) REFERENCES Branches(BranchID) ON DELETE SET NULL, -- Keep book if branch deleted, set BranchID to NULL
+    INDEX `idx_book_title` (`Title`),
+    INDEX `idx_book_isbn` (`ISBN`)
 );
 
 
 CREATE TABLE IF NOT EXISTS Users (
     UserID INT AUTO_INCREMENT PRIMARY KEY,
     Username VARCHAR(100) UNIQUE NOT NULL,
-    PasswordHash VARCHAR(255) NOT NULL,
+    PasswordHash VARCHAR(255) NOT NULL, -- Store hashed passwords ONLY
     Email VARCHAR(255) UNIQUE NOT NULL,
     FirstName VARCHAR(100),
     LastName VARCHAR(100),
@@ -193,7 +194,7 @@ CREATE TABLE IF NOT EXISTS Users (
 
 -- Insert default users (Use secure password hashing in real application!)
 -- Passwords here are 'admin' and 'user' for MVP. HASH THESE PROPERLY in production.
--- Example using plain text for MVP - REPLACE with hashed passwords!
+-- For demonstration only, using plain text - THIS IS INSECURE for real apps.
 INSERT IGNORE INTO Users (Username, PasswordHash, Email, FirstName, LastName, Role) VALUES
 ('admin', 'admin', 'admin@libradesk.com', 'Admin', 'User', 'admin'),
 ('user', 'user', 'user@libradesk.com', 'Regular', 'User', 'user');
@@ -209,8 +210,10 @@ CREATE TABLE IF NOT EXISTS Loans (
     Status ENUM('borrowed', 'returned', 'overdue') DEFAULT 'borrowed',
     CreatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     UpdatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    FOREIGN KEY (BookID) REFERENCES Books(BookID) ON DELETE CASCADE, -- Cascade delete loans if book is deleted
-    FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE CASCADE -- Cascade delete loans if user is deleted
+    FOREIGN KEY (BookID) REFERENCES Books(BookID) ON DELETE RESTRICT, -- Prevent deleting a book with active loans
+    FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE RESTRICT, -- Prevent deleting a user with active loans
+    INDEX `idx_loan_user_book` (`UserID`, `BookID`),
+    INDEX `idx_loan_status_due` (`Status`, `DueDate`)
 );
 
 CREATE TABLE IF NOT EXISTS Reservations (
@@ -218,13 +221,15 @@ CREATE TABLE IF NOT EXISTS Reservations (
     BookID INT NOT NULL,
     UserID INT NOT NULL,
     ReservationDate DATETIME NOT NULL,
-    Status ENUM('active', 'fulfilled', 'cancelled', 'expired') DEFAULT 'active',
+    Status ENUM('active', 'fulfilled', 'cancelled', 'expired') DEFAULT 'active', -- Added 'expired'
     FulfilledDate DATETIME, -- When the book became available for this user
-    ExpiryDate DATETIME, -- When the reservation pickup window expires
+    ExpiryDate DATETIME, -- When the reservation pickup window expires (optional)
     CreatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     UpdatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    FOREIGN KEY (BookID) REFERENCES Books(BookID) ON DELETE CASCADE,
-    FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE CASCADE
+    FOREIGN KEY (BookID) REFERENCES Books(BookID) ON DELETE CASCADE, -- If book is deleted, cancel reservations
+    FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE CASCADE, -- If user is deleted, cancel reservations
+    UNIQUE KEY `idx_reservation_user_book_active` (`UserID`, `BookID`, `Status`), -- Allow only one active reservation per user/book
+    INDEX `idx_reservation_status_date` (`Status`, `ReservationDate`)
 );
 
 CREATE TABLE IF NOT EXISTS Wishlist (
@@ -236,7 +241,7 @@ CREATE TABLE IF NOT EXISTS Wishlist (
     UpdatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE CASCADE,
     FOREIGN KEY (BookID) REFERENCES Books(BookID) ON DELETE CASCADE,
-    UNIQUE KEY user_book_wishlist (UserID, BookID) -- Prevent duplicates per user
+    UNIQUE KEY `idx_wishlist_user_book` (UserID, BookID) -- Prevent duplicates per user
 );
 
 CREATE TABLE IF NOT EXISTS Feedback (
@@ -249,7 +254,9 @@ CREATE TABLE IF NOT EXISTS Feedback (
     CreatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     UpdatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE CASCADE,
-    FOREIGN KEY (BookID) REFERENCES Books(BookID) ON DELETE SET NULL -- Keep feedback even if book deleted
+    FOREIGN KEY (BookID) REFERENCES Books(BookID) ON DELETE SET NULL, -- Keep feedback even if book deleted
+    INDEX `idx_feedback_book` (`BookID`),
+    INDEX `idx_feedback_user` (`UserID`)
 );
 
 */
