@@ -29,6 +29,7 @@ import {
 } from "@/components/ui/sidebar"; // Assuming sidebar components are here
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator"; // Import Separator
+import { logoutAction } from "@/app/actions/auth-actions"; // Import the logout action
 
 export default function AdminLayout({
   children,
@@ -39,6 +40,10 @@ export default function AdminLayout({
 
    // Helper to check if a link is active
    const isActive = (href: string) => pathname === href || (href !== '/admin/dashboard' && pathname.startsWith(href));
+
+   const handleLogout = async () => {
+       await logoutAction();
+   };
 
   return (
     <SidebarProvider defaultOpen={true}>
@@ -128,11 +133,12 @@ export default function AdminLayout({
         </SidebarContent>
 
         <SidebarFooter>
-           {/* TODO: Implement actual logout functionality */}
-           <Button variant="ghost" className="w-full justify-start group-data-[collapsible=icon]:justify-center text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground">
-              <LogOut className="group-data-[collapsible=icon]:size-5 size-4 mr-2 group-data-[collapsible=icon]:mr-0" />
-              <span className="group-data-[collapsible=icon]:hidden">Logout</span>
-           </Button>
+           <form action={handleLogout}>
+             <Button type="submit" variant="ghost" className="w-full justify-start group-data-[collapsible=icon]:justify-center text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground">
+                <LogOut className="group-data-[collapsible=icon]:size-5 size-4 mr-2 group-data-[collapsible=icon]:mr-0" />
+                <span className="group-data-[collapsible=icon]:hidden">Logout</span>
+             </Button>
+           </form>
         </SidebarFooter>
       </Sidebar>
 
