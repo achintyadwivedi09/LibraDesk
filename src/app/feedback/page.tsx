@@ -83,7 +83,7 @@ export default function FeedbackPage() {
     event.preventDefault();
      if (!loggedInUserId) {
         toast({title: "Authentication Error", description: "Please log in to submit feedback.", variant: "destructive"});
-        router.push('/user/login');
+        router.push('/user/dashboard'); // Redirect to dashboard as login page is removed
         return;
     }
     setIsLoading(true);

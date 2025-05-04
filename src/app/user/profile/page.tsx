@@ -156,7 +156,7 @@ export default function UserProfilePage() {
   useEffect(() => {
     if (!loggedInUserId) {
         toast({title: "Authentication Error", description: "Please log in to view your profile.", variant: "destructive"});
-        router.push('/user/login'); // Redirect if not logged in
+        router.push('/user/dashboard'); // Redirect if not logged in (login page removed)
         return;
     }
 

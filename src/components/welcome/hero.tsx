@@ -22,12 +22,19 @@ export function WelcomeHero() {
               </p>
             </div>
             <div className="flex flex-col gap-2 min-[400px]:flex-row">
-              <Button asChild size="lg" className="shadow-md hover:shadow-lg transition-shadow duration-300 ease-in-out">
+              {/* Removed Login Buttons */}
+              {/* <Button asChild size="lg" className="shadow-md hover:shadow-lg transition-shadow duration-300 ease-in-out">
                 <Link href="/admin/login">Admin Login</Link>
               </Button>
               <Button asChild size="lg" variant="secondary" className="shadow-md hover:shadow-lg transition-shadow duration-300 ease-in-out">
                 <Link href="/user/login">User Login</Link>
-              </Button>
+              </Button> */}
+               <Button asChild size="lg" className="shadow-md hover:shadow-lg transition-shadow duration-300 ease-in-out">
+                 <Link href="/admin/dashboard">Go to Admin Dashboard</Link>
+               </Button>
+               <Button asChild size="lg" variant="secondary" className="shadow-md hover:shadow-lg transition-shadow duration-300 ease-in-out">
+                 <Link href="/user/dashboard">Go to User Dashboard</Link>
+               </Button>
             </div>
           </div>
            <Image

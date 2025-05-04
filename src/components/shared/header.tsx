@@ -18,12 +18,13 @@ export function Header() {
           <Link href="#contact" className="text-sm font-medium text-muted-foreground transition-colors hover:text-primary" prefetch={false}>Contact</Link>
         </nav>
         <div className="flex flex-1 items-center justify-end space-x-2 md:space-x-4">
-           <Button asChild variant="ghost" size="sm" className="hidden md:inline-flex">
+           {/* Removed Login Buttons */}
+           {/* <Button asChild variant="ghost" size="sm" className="hidden md:inline-flex">
              <Link href="/admin/login">Admin Login</Link>
            </Button>
            <Button asChild size="sm" className="hidden md:inline-flex">
              <Link href="/user/login">User Login</Link>
-           </Button>
+           </Button> */}
 
           {/* Mobile Menu */}
           <Sheet>
@@ -42,14 +43,15 @@ export function Header() {
                 {/* <Link href="#about" className="flex w-full items-center py-2 text-lg font-semibold" prefetch={false}>About</Link> */}
                 {/* <Link href="#help" className="flex w-full items-center py-2 text-lg font-semibold" prefetch={false}>Help</Link> */}
                 <Link href="#contact" className="flex w-full items-center py-2 text-lg font-semibold" prefetch={false}>Contact</Link>
-                <div className="flex flex-col gap-2 pt-4">
+                {/* Removed Login buttons from mobile menu */}
+                {/* <div className="flex flex-col gap-2 pt-4">
                     <Button asChild variant="outline">
                         <Link href="/admin/login">Admin Login</Link>
                     </Button>
                     <Button asChild>
                         <Link href="/user/login">User Login</Link>
                     </Button>
-                </div>
+                </div> */}
               </div>
             </SheetContent>
           </Sheet>
