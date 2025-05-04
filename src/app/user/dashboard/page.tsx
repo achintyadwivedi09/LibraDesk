@@ -1,25 +1,37 @@
 'use server'; // Fetch data on the server
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { BookHeart, BookUp, History, Settings, AlertTriangle, Search, Star, Bookmark, MessageSquareQuote } from "lucide-react"; // Added Bookmark, MessageSquareQuote
-import UserLayout from '@/app/user/layout'; // Import the layout
-import { query } from '@/lib/db'; // Import query function
+import { BookHeart, BookUp, History, Settings, AlertTriangle, Search, Star, Bookmark, MessageSquareQuote } from "lucide-react";
+import UserLayout from '@/app/user/layout';
+import { query } from '@/lib/db';
 import Link from "next/link";
-import { isPast, differenceInDays, isValid, format } from 'date-fns'; // Added isValid, format
+import { isPast, isValid, format, differenceInDays } from 'date-fns'; // Ensure differenceInDays is imported
 
 // Data fetching function for user-specific summary
-async function getUserDashboardSummary(userId: number) {
+async function getUserDashboardSummary(userId: number): Promise<{
+    currentLoans: number;
+    activeReservations: number;
+    loanHistoryCount: number;
+    overdueItems: number;
+    wishlistCount: number;
+    error?: string; // Added error field
+}> {
    if (isNaN(userId) || userId <= 0) {
        return { currentLoans: 0, activeReservations: 0, loanHistoryCount: 0, overdueItems: 0, wishlistCount: 0, error: "Invalid user ID." };
    }
   try {
-    // --- Match schema: Use `loan` table, `IssueDate`, `ReturnDate`, `DueDate`. Infer status. ---
-    // Explicitly use alias 'l' to match the field 'l.DueDate' mentioned in the error message.
-    const loans = await query<{ LoanID: number, ReturnDate: string | Date | null, DueDate: string | Date }[]>(
-        'SELECT l.LoanID, l.ReturnDate, l.DueDate FROM loan l WHERE l.UserID = ?',
+    // IMPORTANT: Check DB connection first (optional but good practice)
+    // await query('SELECT 1');
+
+    // --- Fetch Loans ---
+    // Check if the 'loan' table and 'DueDate' column exist in the connected database.
+    // The error "ER_BAD_FIELD_ERROR: Unknown column 'l.DueDate'" suggests a mismatch
+    // between the code/expected schema and the actual database schema.
+    // Verify the 'loan' table structure in your live database using `DESCRIBE loan;`
+    const loans = await query<( { LoanID: number, ReturnDate: string | Date | null, DueDate: string | Date } )[]>(
+        'SELECT LoanID, ReturnDate, DueDate FROM loan WHERE UserID = ?', // Correct query based on provided schema
         [userId]
     );
-
 
     let currentLoansCount = 0;
     let overdueItemsCount = 0;
@@ -28,24 +40,25 @@ async function getUserDashboardSummary(userId: number) {
 
     loans.forEach(loan => {
         const returnDate = loan.ReturnDate ? new Date(loan.ReturnDate) : null;
-        const dueDate = new Date(loan.DueDate);
+        // Ensure DueDate is treated as a Date object
+        const dueDate = loan.DueDate ? new Date(loan.DueDate) : null;
 
         if (!returnDate) { // Not returned
             currentLoansCount++;
-            // Check if DueDate is valid before comparing
-            if (isValid(dueDate) && isPast(dueDate)) { // Overdue
+            // Check if DueDate is valid and in the past
+            if (dueDate && isValid(dueDate) && isPast(dueDate)) {
                 overdueItemsCount++;
             }
         }
     });
 
-    // --- Match schema: Use `reservation` table, Status 'Pending'. ---
+    // --- Fetch Reservations ---
     const activeReservationsResult = await query<{ count: number }[]>('SELECT COUNT(*) as count FROM reservation WHERE UserID = ? AND Status = "Pending"', [userId]);
 
-    // --- Match schema: Use `loan` table, count returned loans. ---
-    const loanHistoryResult = await query<{ count: number }[]>('SELECT COUNT(LoanID) as count FROM loan WHERE UserID = ? AND ReturnDate IS NOT NULL', [userId]); // Changed DISTINCT LoanID to LoanID as PK guarantees distinctness
+    // --- Fetch Loan History Count ---
+    const loanHistoryResult = await query<{ count: number }[]>('SELECT COUNT(LoanID) as count FROM loan WHERE UserID = ? AND ReturnDate IS NOT NULL', [userId]);
 
-    // --- Match schema: Use `wishlist` table. ---
+    // --- Fetch Wishlist Count ---
     const wishlistCountResult = await query<{ count: number }[]>('SELECT COUNT(*) as count FROM wishlist WHERE UserID = ?', [userId]);
 
 
@@ -59,20 +72,31 @@ async function getUserDashboardSummary(userId: number) {
       loanHistoryCount,
       overdueItems: overdueItemsCount,
       wishlistCount,
+      error: undefined, // Explicitly set error to undefined on success
     };
-  } catch (error: any) { // Add type annotation for error
-    // Log the specific error
+  } catch (error: any) {
     console.error(`Failed to fetch dashboard summary for user ${userId}:`, error.message);
+    // Log specific MySQL errors if available
      if (error.code) console.error(`Error Code: ${error.code}`);
      if (error.sqlMessage) console.error(`SQL Message: ${error.sqlMessage}`);
-     // Do not return detailed error messages to the client for security
+
+     // Check for the specific error reported by the user
+     if (error.code === 'ER_BAD_FIELD_ERROR' && error.message.includes('DueDate')) {
+         console.error("Database Schema Mismatch: The 'DueDate' column was not found in the 'loan' table as expected. Please verify the database schema.");
+         return {
+           currentLoans: 0, activeReservations: 0, loanHistoryCount: 0, overdueItems: 0, wishlistCount: 0,
+           error: "Failed to load loan data due to a database schema issue (Missing 'DueDate'). Please contact support."
+         };
+     }
+
+    // Generic error message for other failures
     return {
       currentLoans: 0,
       activeReservations: 0,
       loanHistoryCount: 0,
       overdueItems: 0,
       wishlistCount: 0,
-      error: "Failed to load dashboard data." // Generic error message
+      error: error.message || "Failed to load dashboard data." // Return the specific error message
     };
   }
 }
@@ -84,8 +108,6 @@ export default async function UserDashboardPage() {
 
   if (!loggedInUserId) {
        console.error("User ID not found for dashboard.");
-        // In a real app, redirect to login or show an error message appropriately
-       // For now, returning a simple message within the layout
         return <UserLayout><p className="p-8 text-center">Please log in to view your dashboard.</p></UserLayout>;
    }
 
@@ -96,9 +118,15 @@ export default async function UserDashboardPage() {
    if (userData.error) {
        return (
            <UserLayout>
-                <div className="p-8 text-center text-destructive">
-                    <AlertTriangle className="inline-block mr-2" /> {userData.error}
-                </div>
+                <div className="flex-1 space-y-6 p-4 md:p-8">
+                    <h2 className="text-3xl font-bold tracking-tight mb-4">My Dashboard</h2>
+                    <div className="p-4 mb-6 bg-destructive/10 border border-destructive text-destructive rounded-md flex items-center gap-3">
+                        <AlertTriangle className="h-5 w-5 flex-shrink-0" />
+                         <p><strong>Error:</strong> Could not load dashboard data. {userData.error}</p>
+                    </div>
+                     {/* Optionally show disabled cards or a simpler message */}
+                     <p className="text-muted-foreground text-center">Dashboard components cannot be displayed due to a data loading error.</p>
+                 </div>
            </UserLayout>
        );
    }
