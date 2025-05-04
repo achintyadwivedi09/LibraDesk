@@ -5,23 +5,35 @@ import { BookHeart, BookUp, History, Settings, AlertTriangle, Search, Star, Book
 import UserLayout from '@/app/user/layout'; // Import the layout
 import { query } from '@/lib/db'; // Import query function
 import Link from "next/link";
-import { isPast, differenceInDays } from 'date-fns';
+import { isPast, differenceInDays, isValid, format } from 'date-fns'; // Added isValid, format
 
 // Data fetching function for user-specific summary
 async function getUserDashboardSummary(userId: number) {
    if (isNaN(userId) || userId <= 0) {
-       return { currentLoans: 0, activeReservations: 0, loanHistoryCount: 0, overdueItems: 0, wishlistCount: 0 };
+       return { currentLoans: 0, activeReservations: 0, loanHistoryCount: 0, overdueItems: 0, wishlistCount: 0, error: "Invalid user ID." };
    }
   try {
     // --- Match schema: Use `loan` table, `IssueDate`, `ReturnDate`, `DueDate`. Infer status. ---
-    const loans = await query<{ LoanID: number, ReturnDate: Date | null, DueDate: Date }[]>('SELECT LoanID, ReturnDate, DueDate FROM loan WHERE UserID = ?', [userId]);
+    // Explicitly use alias 'l' to match the field 'l.DueDate' mentioned in the error message.
+    const loans = await query<{ LoanID: number, ReturnDate: string | Date | null, DueDate: string | Date }[]>(
+        'SELECT l.LoanID, l.ReturnDate, l.DueDate FROM loan l WHERE l.UserID = ?',
+        [userId]
+    );
+
 
     let currentLoansCount = 0;
     let overdueItemsCount = 0;
+    const today = new Date(); // Get today's date once for comparison
+    today.setHours(0, 0, 0, 0); // Set time to midnight for accurate date comparison
+
     loans.forEach(loan => {
-        if (!loan.ReturnDate) { // Not returned
+        const returnDate = loan.ReturnDate ? new Date(loan.ReturnDate) : null;
+        const dueDate = new Date(loan.DueDate);
+
+        if (!returnDate) { // Not returned
             currentLoansCount++;
-            if (isPast(loan.DueDate)) { // Overdue
+            // Check if DueDate is valid before comparing
+            if (isValid(dueDate) && isPast(dueDate)) { // Overdue
                 overdueItemsCount++;
             }
         }
@@ -31,7 +43,7 @@ async function getUserDashboardSummary(userId: number) {
     const activeReservationsResult = await query<{ count: number }[]>('SELECT COUNT(*) as count FROM reservation WHERE UserID = ? AND Status = "Pending"', [userId]);
 
     // --- Match schema: Use `loan` table, count returned loans. ---
-    const loanHistoryResult = await query<{ count: number }[]>('SELECT COUNT(DISTINCT LoanID) as count FROM loan WHERE UserID = ? AND ReturnDate IS NOT NULL', [userId]);
+    const loanHistoryResult = await query<{ count: number }[]>('SELECT COUNT(LoanID) as count FROM loan WHERE UserID = ? AND ReturnDate IS NOT NULL', [userId]); // Changed DISTINCT LoanID to LoanID as PK guarantees distinctness
 
     // --- Match schema: Use `wishlist` table. ---
     const wishlistCountResult = await query<{ count: number }[]>('SELECT COUNT(*) as count FROM wishlist WHERE UserID = ?', [userId]);
@@ -72,7 +84,9 @@ export default async function UserDashboardPage() {
 
   if (!loggedInUserId) {
        console.error("User ID not found for dashboard.");
-        // return <UserLayout><p className="p-8 text-center">Please log in to view your dashboard.</p></UserLayout>;
+        // In a real app, redirect to login or show an error message appropriately
+       // For now, returning a simple message within the layout
+        return <UserLayout><p className="p-8 text-center">Please log in to view your dashboard.</p></UserLayout>;
    }
 
 
