@@ -17,9 +17,9 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning> {/* Added suppressHydrationWarning to html tag */}
       {/* Use GeistSans.variable directly from the import */}
-      <body className={`${GeistSans.variable} font-sans antialiased`}> {/* Added font-sans utility class */}
+      <body className={`${GeistSans.variable} font-sans antialiased`} suppressHydrationWarning> {/* Added suppressHydrationWarning to body tag */}
         {children}
         <Toaster /> {/* Added Toaster */}
       </body>
