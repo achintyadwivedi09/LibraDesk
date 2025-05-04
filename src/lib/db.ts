@@ -82,7 +82,8 @@ export async function query<T>(sql: string, params?: any[]): Promise<T> {
      // Provide more specific feedback based on common errors
      let userFriendlyMessage = `Database query failed: ${error.message}`;
       if (error.code === 'ECONNREFUSED') {
-        userFriendlyMessage = `Database connection refused at ${dbConfig.host}:${dbConfig.port}. Please ensure the MySQL server is running, accessible from the application, and that the host/port configuration is correct. Check firewall settings if applicable.`;
+        // Make this message very explicit about the external nature of the problem
+        userFriendlyMessage = `Database connection refused. This usually means the application could not reach the MySQL server at ${dbConfig.host}:${dbConfig.port}. Please check the following:\n1. Is the MySQL server running?\n2. Is the host ('${dbConfig.host}') and port ('${dbConfig.port}') configuration correct?\n3. Is a firewall blocking the connection between the application and the database server?`;
         console.error("Detailed ECONNREFUSED Check: Verify MySQL service status, network connectivity between app and DB server, and firewall rules.");
       } else if (error.code === 'ER_ACCESS_DENIED_ERROR') {
         userFriendlyMessage = `Database access denied for user '${dbConfig.user}'. Please double-check the database username and password configuration. Also ensure the user has appropriate privileges for the '${dbConfig.database}' database.`;
@@ -194,10 +195,9 @@ CREATE TABLE IF NOT EXISTS Users (
 
 -- Insert default users (Use secure password hashing in real application!)
 -- Passwords here are 'admin' and 'user' for MVP. HASH THESE PROPERLY in production.
--- For demonstration only, using plain text - THIS IS INSECURE for real apps.
 INSERT IGNORE INTO Users (Username, PasswordHash, Email, FirstName, LastName, Role) VALUES
-('admin', 'admin', 'admin@libradesk.com', 'Admin', 'User', 'admin'),
-('user', 'user', 'user@libradesk.com', 'Regular', 'User', 'user');
+('admin', '$2b$10$PLACEHOLDER_ADMIN_HASH', 'admin@libradesk.com', 'Admin', 'User', 'admin'), -- Replace hash
+('user', '$2b$10$PLACEHOLDER_USER_HASH', 'user@libradesk.com', 'Regular', 'User', 'user');    -- Replace hash
 
 
 CREATE TABLE IF NOT EXISTS Loans (
