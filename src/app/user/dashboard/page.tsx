@@ -1,3 +1,4 @@
+// src/app/user/dashboard/page.tsx
 'use server'; // Fetch data on the server
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -5,52 +6,56 @@ import { BookHeart, BookUp, History, Settings, AlertTriangle, Search, Star, Book
 import UserLayout from '@/app/user/layout';
 import { query } from '@/lib/db';
 import Link from "next/link";
-import { isPast, isValid, format, differenceInDays } from 'date-fns'; // Ensure differenceInDays is imported
+import { isValid, format, differenceInDays, isPast } from 'date-fns';
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 
 // Data fetching function for user-specific summary
 async function getUserDashboardSummary(userId: number): Promise<{
     currentLoans: number;
     activeReservations: number;
     loanHistoryCount: number;
-    overdueItems: number;
+    overdueItems: number; // Keep the field but it will be 0 if DueDate is missing
     wishlistCount: number;
-    error?: string; // Added error field
+    error?: string;
+    warning?: string; // Add a warning field for non-critical issues
 }> {
    if (isNaN(userId) || userId <= 0) {
        return { currentLoans: 0, activeReservations: 0, loanHistoryCount: 0, overdueItems: 0, wishlistCount: 0, error: "Invalid user ID." };
    }
+  let warningMessage: string | undefined = undefined;
   try {
     // IMPORTANT: Check DB connection first (optional but good practice)
     // await query('SELECT 1');
 
     // --- Fetch Loans ---
-    // Check if the 'loan' table and 'DueDate' column exist in the connected database.
-    // The error "ER_BAD_FIELD_ERROR: Unknown column 'l.DueDate'" suggests a mismatch
-    // between the code/expected schema and the actual database schema.
-    // Verify the 'loan' table structure in your live database using `DESCRIBE loan;`
-    const loans = await query<( { LoanID: number, ReturnDate: string | Date | null, DueDate: string | Date } )[]>(
-        'SELECT LoanID, ReturnDate, DueDate FROM loan WHERE UserID = ?', // Correct query based on provided schema
+    // Modified query to remove DueDate selection due to schema mismatch error
+    const loans = await query<( { LoanID: number, ReturnDate: string | Date | null } )[]>(
+        'SELECT LoanID, ReturnDate FROM loan WHERE UserID = ?', // Removed DueDate
         [userId]
     );
 
     let currentLoansCount = 0;
-    let overdueItemsCount = 0;
-    const today = new Date(); // Get today's date once for comparison
-    today.setHours(0, 0, 0, 0); // Set time to midnight for accurate date comparison
+    let overdueItemsCount = 0; // Will remain 0 as DueDate is unavailable
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
 
     loans.forEach(loan => {
         const returnDate = loan.ReturnDate ? new Date(loan.ReturnDate) : null;
-        // Ensure DueDate is treated as a Date object
-        const dueDate = loan.DueDate ? new Date(loan.DueDate) : null;
+        // Removed DueDate logic
+        // const dueDate = loan.DueDate ? new Date(loan.DueDate) : null; // Removed
 
         if (!returnDate) { // Not returned
             currentLoansCount++;
-            // Check if DueDate is valid and in the past
-            if (dueDate && isValid(dueDate) && isPast(dueDate)) {
-                overdueItemsCount++;
-            }
+            // Overdue calculation relies on DueDate, which is missing. Skip calculation.
+            // if (dueDate && isValid(dueDate) && isPast(dueDate)) {
+            //     overdueItemsCount++;
+            // }
         }
     });
+
+    // Add a warning if DueDate related calculations were skipped
+     warningMessage = "Overdue item calculation skipped due to missing 'DueDate' column in the database schema.";
+     console.warn(warningMessage); // Log warning on the server
 
     // --- Fetch Reservations ---
     const activeReservationsResult = await query<{ count: number }[]>('SELECT COUNT(*) as count FROM reservation WHERE UserID = ? AND Status = "Pending"', [userId]);
@@ -70,24 +75,25 @@ async function getUserDashboardSummary(userId: number): Promise<{
       currentLoans: currentLoansCount,
       activeReservations,
       loanHistoryCount,
-      overdueItems: overdueItemsCount,
+      overdueItems: overdueItemsCount, // Will be 0
       wishlistCount,
-      error: undefined, // Explicitly set error to undefined on success
+      error: undefined,
+      warning: warningMessage, // Pass the warning to the component
     };
   } catch (error: any) {
     console.error(`Failed to fetch dashboard summary for user ${userId}:`, error.message);
-    // Log specific MySQL errors if available
      if (error.code) console.error(`Error Code: ${error.code}`);
      if (error.sqlMessage) console.error(`SQL Message: ${error.sqlMessage}`);
 
-     // Check for the specific error reported by the user
-     if (error.code === 'ER_BAD_FIELD_ERROR' && error.message.includes('DueDate')) {
-         console.error("Database Schema Mismatch: The 'DueDate' column was not found in the 'loan' table as expected. Please verify the database schema.");
-         return {
-           currentLoans: 0, activeReservations: 0, loanHistoryCount: 0, overdueItems: 0, wishlistCount: 0,
-           error: "Failed to load loan data due to a database schema issue (Missing 'DueDate'). Please contact support."
-         };
-     }
+     // Check for other common errors
+      if (error.code === 'ER_BAD_FIELD_ERROR' && error.message.includes('DueDate')) {
+          const schemaErrorMsg = "Database Schema Mismatch: The 'DueDate' column was not found in the 'loan' table as expected. Overdue calculations are disabled. Please verify the database schema.";
+          console.error(schemaErrorMsg);
+          return {
+            currentLoans: 0, activeReservations: 0, loanHistoryCount: 0, overdueItems: 0, wishlistCount: 0,
+            error: schemaErrorMsg
+          };
+      }
 
     // Generic error message for other failures
     return {
@@ -96,7 +102,7 @@ async function getUserDashboardSummary(userId: number): Promise<{
       loanHistoryCount: 0,
       overdueItems: 0,
       wishlistCount: 0,
-      error: error.message || "Failed to load dashboard data." // Return the specific error message
+      error: error.message || "Failed to load dashboard data."
     };
   }
 }
@@ -108,6 +114,7 @@ export default async function UserDashboardPage() {
 
   if (!loggedInUserId) {
        console.error("User ID not found for dashboard.");
+        // Use ClientOnly or conditional rendering if UserLayout causes issues when not logged in
         return <UserLayout><p className="p-8 text-center">Please log in to view your dashboard.</p></UserLayout>;
    }
 
@@ -115,17 +122,19 @@ export default async function UserDashboardPage() {
   const userData = await getUserDashboardSummary(loggedInUserId);
 
     // Handle potential error from data fetching
-   if (userData.error) {
+   if (userData.error && !userData.warning) { // Show critical errors
        return (
            <UserLayout>
                 <div className="flex-1 space-y-6 p-4 md:p-8">
                     <h2 className="text-3xl font-bold tracking-tight mb-4">My Dashboard</h2>
-                    <div className="p-4 mb-6 bg-destructive/10 border border-destructive text-destructive rounded-md flex items-center gap-3">
-                        <AlertTriangle className="h-5 w-5 flex-shrink-0" />
-                         <p><strong>Error:</strong> Could not load dashboard data. {userData.error}</p>
-                    </div>
-                     {/* Optionally show disabled cards or a simpler message */}
-                     <p className="text-muted-foreground text-center">Dashboard components cannot be displayed due to a data loading error.</p>
+                     <Alert variant="destructive">
+                        <AlertTriangle className="h-4 w-4" />
+                        <AlertTitle>Error Loading Dashboard</AlertTitle>
+                        <AlertDescription>
+                            Could not load dashboard data. {userData.error}
+                        </AlertDescription>
+                    </Alert>
+                     <p className="text-muted-foreground text-center mt-4">Dashboard components cannot be displayed due to a data loading error.</p>
                  </div>
            </UserLayout>
        );
@@ -136,7 +145,18 @@ export default async function UserDashboardPage() {
         <div className="flex-1 space-y-6 p-4 md:p-8"> {/* Consistent padding */}
             <h2 className="text-3xl font-bold tracking-tight mb-4">My Dashboard</h2>
 
-            {/* Overdue Items Alert */}
+             {/* Display Warning if present (e.g., DueDate missing) */}
+             {userData.warning && !userData.error && (
+                 <Alert variant="default" className="border-yellow-500 bg-yellow-50 text-yellow-800 mb-6">
+                    <AlertTriangle className="h-4 w-4 !text-yellow-600" />
+                    <AlertTitle>Notice</AlertTitle>
+                    <AlertDescription>
+                        {userData.warning} Some features might be limited.
+                    </AlertDescription>
+                </Alert>
+            )}
+
+            {/* Overdue Items Alert - Now hidden if overdueItems is always 0 */}
             {userData.overdueItems > 0 && (
                 <Link href="/user/loans">
                     <div className="mb-6 p-4 bg-destructive/10 border border-destructive text-destructive rounded-md flex items-center gap-3 hover:bg-destructive/20 transition-colors cursor-pointer">
@@ -231,3 +251,5 @@ export default async function UserDashboardPage() {
     </UserLayout>
   );
 }
+
+    
